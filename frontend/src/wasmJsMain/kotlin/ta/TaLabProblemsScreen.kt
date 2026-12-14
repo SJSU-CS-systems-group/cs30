@@ -95,7 +95,7 @@ fun TaLabProblemsScreen(
                 ) {
                     when {
                         isLoading -> LoadingProblem(lab.problems.find { it.slug == selectedSlug })
-                        loadError != null -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        loadError != null -> Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Text(loadError!!, color = MaterialTheme.colorScheme.error)
                         }
                         detail != null -> {
