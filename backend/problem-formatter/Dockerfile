@@ -1,6 +1,6 @@
 # Renders a problem statement to HTML for addproblem/addproblems. Stock bapctools builds the
 # statement; make4ht converts bt's LaTeX build.
-#   docker build -t cs30-problem-formatter backend/statement
+#   docker build -t cs30-problem-formatter backend/problem-formatter
 #
 #   BT_VERSION   bapctools version, unpatched. render.sh fails loudly if a bump moves what it relies on.
 ARG PYTHON_VERSION=3.12

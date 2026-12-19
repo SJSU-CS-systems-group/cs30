@@ -361,7 +361,7 @@ Error responses: `400` (empty or corrupt ZIP, blank `problemGitRepo`, ZIP with â
 `401` (bad/expired token), `403` (course not owned by this TA), `404` (course not found),
 `500` (statement rendering failed, git commit failed).
 
-The server extracts the ZIP, then runs the `cs30-problem-formatter` image (`backend/statement/`) on it: bapctools
+The server extracts the ZIP, then runs the `cs30-problem-formatter` image (`backend/problem-formatter/`) on it: bapctools
 builds the statement and make4ht renders it to `index.html` and `problem.css`. Packages are expected in
 problem format 2025-09; they are not upgraded. It then commits the problem to the course's `problemGitRepo` git repo.
 

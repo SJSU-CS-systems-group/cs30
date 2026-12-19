@@ -38,7 +38,7 @@ To add problems (`addproblem`, `addproblems`), build the image that renders stat
 bapctools and make4ht:
 
 ```bash
-docker build -t cs30-problem-formatter backend/statement
+docker build -t cs30-problem-formatter backend/problem-formatter
 ```
 
 The shipping jar bundles the backend, the web frontend and the CLI:

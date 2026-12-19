@@ -90,10 +90,10 @@ The judge is a separate Spring Boot service. Its main class is `com.cs30.judge.J
 
 For the judge to actually run code, Docker must be available and the sandbox image (`judge-sandbox:latest`) must be built. The image is built from `kt-judge/sandbox/`. CI builds and pushes it, but for local work you build it yourself from that directory.
 
-Adding problems (`addproblem`, `addproblems`) needs the `cs30-problem-formatter` image on the backend's host. It renders each statement to `index.html` and `problem.css` using stock bapctools (`BT_VERSION` in the Dockerfile) and make4ht. Build it from `backend/statement/`:
+Adding problems (`addproblem`, `addproblems`) needs the `cs30-problem-formatter` image on the backend's host. It renders each statement to `index.html` and `problem.css` using stock bapctools (`BT_VERSION` in the Dockerfile) and make4ht. Build it from `backend/problem-formatter/`:
 
 ```bash
-docker build -t cs30-problem-formatter backend/statement
+docker build -t cs30-problem-formatter backend/problem-formatter
 ```
 
 ## Putting it together locally

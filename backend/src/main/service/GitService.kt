@@ -220,7 +220,7 @@ open class GitService(
 
     /**
      * Writes index.html and problem.css for [problemDir]'s statement into it, using the cs30-problem-formatter
-     * image (backend/statement): stock bapctools builds the statement, make4ht turns it into HTML.
+     * image (backend/problem-formatter): stock bapctools builds the statement, make4ht turns it into HTML.
      * A file-I/O problem's statement is rendered from a copy under [scratch] ([FileIoProblem.statementSource]).
      */
     private fun renderStatement(problemDir: java.io.File, scratch: java.io.File) {
@@ -242,7 +242,7 @@ open class GitService(
             val hint = when {
                 output.contains("Unable to find image", ignoreCase = true) ||
                     output.contains("pull access denied", ignoreCase = true) ->
-                    " (build the image: docker build -t $FORMATTER_IMAGE backend/statement)"
+                    " (build the image: docker build -t $FORMATTER_IMAGE backend/problem-formatter)"
                 output.contains("permission denied", ignoreCase = true) ->
                     " (Try running with sudo or add your user to the docker group: sudo usermod -aG docker \$USER)"
                 else -> ""
