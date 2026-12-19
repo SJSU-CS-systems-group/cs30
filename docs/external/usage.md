@@ -19,11 +19,13 @@ A course in the database points at problems *by name*. The name must match a fol
 
 ## Step 1 — Prepare your problems
 
-Each problem is a folder in the standard ICPC/Kattis format ("problemtools"). At minimum:
+Each problem is a folder in the ICPC/Kattis problem package format, version `2025-09` (`problem_format_version: 2025-09` in `problem.yaml`), as used by bapctools. At minimum:
 
 ```
 babyshark/
   problem.yaml            # problem config (name, time limit, etc.)
+  statement/
+    problem.en.tex        # the statement, in LaTeX
   data/
     sample/               # sample cases students can see: 1.in, 1.ans, ...
     secret/               # hidden cases used for grading

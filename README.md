@@ -34,6 +34,13 @@ docker build -t judge-sandbox:latest kt-judge/sandbox
 ./gradlew :kt-judge:bootRun      # listens on judge.port, default 8000
 ```
 
+To add problems (`addproblem`, `addproblems`), build the image that renders statements to HTML with
+bapctools and make4ht:
+
+```bash
+docker build -t cs30-problem-formatter backend/statement
+```
+
 The shipping jar bundles the backend, the web frontend and the CLI:
 
 ```bash
