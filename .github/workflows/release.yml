@@ -155,9 +155,60 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  publish-formatter-image:
+    name: Publish problem formatter image
+    needs: publish-jars
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: tags
+        env:
+          VERSION: ${{ needs.publish-jars.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          IMAGE=ghcr.io/sjsu-cs-systems-group/cs30-problem-formatter
+
+          {
+            echo "tags<<EOF"
+            echo "$IMAGE:v$VERSION"
+            echo "$IMAGE:$GITHUB_SHA"
+            case "$VERSION" in
+              *-*) echo "prerelease $VERSION does not move :latest" >&2 ;;
+              *)   echo "$IMAGE:latest" ;;
+            esac
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build & push versioned formatter image
+        uses: docker/build-push-action@v5
+        with:
+          context: backend/problem-formatter
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          # Own cache scope, so it does not evict the sandbox image's layers.
+          cache-from: type=gha,scope=problem-formatter
+          cache-to: type=gha,mode=max,scope=problem-formatter
+
   publish-release:
     name: Publish the release
-    needs: [publish-jars, publish-sandbox-image]
+    needs: [publish-jars, publish-sandbox-image, publish-formatter-image]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

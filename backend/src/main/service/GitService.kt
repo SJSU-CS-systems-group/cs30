@@ -42,10 +42,6 @@ open class GitService(
     // docker.path / DOCKER_PATH only for non-standard install locations.
     @Value("\${docker.path:docker}")
     private val dockerPath: String,
-    // bapctools, used to migrate an ingested package to the format the judge grades. Bare "bt"
-    // resolves via PATH; set an absolute path when PATH differs under sudo.
-    @Value("\${bt.path:bt}")
-    private val btPath: String,
     @Value("\${git.server.email:server@cs30.edu}")
     private val gitEmail: String,
     @Value("\${git.server.name:CS30 Server}")
@@ -55,6 +51,7 @@ open class GitService(
     private val log = LoggerFactory.getLogger(GitService::class.java)
 
     companion object {
+        private const val FORMATTER_IMAGE = "cs30-problem-formatter"
         private const val REPO_LOCK_TIMEOUT_SECONDS = 30L
         private const val REPO_LOCK_WARN_THRESHOLD_MS = 2000L
 
@@ -160,7 +157,8 @@ open class GitService(
 
     /**
      * Adds a single problem to the global problem repository.
-     * Converts to HTML using problemtools first, then moves the problem folder to problemGitRepo/problemName/.
+     * Renders the statement ([renderStatement]), then moves the problem folder to
+     * problemGitRepo/problemName/.
      */
     fun addProblemToRepo(
         problemGitRepo: String,
@@ -175,70 +173,13 @@ open class GitService(
         val problemName = problemDir.name
         val destPath = java.io.File(problemGitRepo, problemName)
 
-        // Create temp directory for HTML output
-        val tempDir = java.io.File.createTempFile("problemtools", "").apply {
+        val tempDir = java.io.File.createTempFile("statement", "").apply {
             delete()
             mkdirs()
         }
 
         try {
-            // Check if problemtools image exists, pull if not
-            val imageCheck = ProcessBuilder(dockerPath, "image", "inspect", "problemtools/full:latest")
-                .redirectErrorStream(true)
-                .start()
-            if (imageCheck.waitFor() != 0) {
-                log.info("Pulling problemtools/full:latest image...")
-                val pullProcess = ProcessBuilder(dockerPath, "pull", "problemtools/full:latest")
-                    .redirectErrorStream(true)
-                    .start()
-                val pullOutput = pullProcess.inputStream.bufferedReader().readText()
-                if (pullProcess.waitFor() != 0) {
-                    val hint = if (pullOutput.contains("permission denied", ignoreCase = true)) {
-                        " (Try running again with sudo)"
-                    } else ""
-                    throw RuntimeException("Failed to pull problemtools/full:latest image$hint")
-                }
-                log.info("Image pulled successfully.")
-            }
-
-            log.info("Converting problem to HTML: {}", problemName)
-
-            // Run docker to convert problem to HTML (read from source, output to temp).
-            // CSS is copied to the output directory by default (no flag needed) — passing
-            // -c would set --no-css and suppress it.
-            val statementDir = FileIoProblem.statementSource(problemDir, java.io.File(tempDir, "statement-src"))
-            val dockerProcess = ProcessBuilder(
-                dockerPath, "run", "--rm",
-                "-v", "${statementDir.parentFile.absolutePath}:/problems:ro",
-                "-v", "${tempDir.absolutePath}:/output",
-                "--entrypoint", "problem2html",
-                "problemtools/full:latest",
-                "-d", "/output/$problemName",
-                "/problems/$problemName"
-            )
-                .redirectErrorStream(true)
-                .start()
-            val convertOutput = dockerProcess.inputStream.bufferedReader().readText()
-
-            if (dockerProcess.waitFor() != 0) {
-                val hint = if (convertOutput.contains("permission denied", ignoreCase = true)) {
-                    " (Try running with sudo or add your user to the docker group: sudo usermod -aG docker \$USER)"
-                } else ""
-                // Include problemtools' own output: without it the cause (an unsupported
-                // problem_format_version, a LaTeX error) is invisible.
-                throw RuntimeException(
-                    "Failed to convert problem: $problemName$hint\n${convertOutput.takeLast(1000)}"
-                )
-            }
-            log.info("Converted: {}", problemName)
-
-            // Delete old HTML/CSS files if they exist in the source folder
-            java.io.File(problemDir, "index.html").delete()
-            java.io.File(problemDir, "problem.css").delete()
-
-            // Copy the HTML files into the source problem folder
-            val htmlSource = java.io.File(tempDir, problemName)
-            htmlSource.copyRecursively(problemDir, overwrite = true)
+            renderStatement(problemDir, tempDir)
 
             // Delete existing problem folder in repo if it exists
             if (destPath.exists()) {
@@ -254,9 +195,6 @@ open class GitService(
                 problemDir.deleteRecursively()
             }
             log.info("Problem moved to: {}", destPath)
-
-            // Upgrade the pool copy so the judge can grade it. The source package stays legacy.
-            upgradeProblemPackage(destPath)
 
             log.info("Committing problem: {}", problemName)
             val commitCommand = "cd \"$problemGitRepo\" && git commit -m 'add problem: $problemName'"
@@ -281,37 +219,42 @@ open class GitService(
     }
 
     /**
-     * Migrates an ingested package to the format the judge grades.
-     *
-     * problemtools converts legacy packages but not the current spec, while bt grades only the
-     * current spec, so ingest converts the statement first and upgrades afterwards.
-     *
-     * Run unconditionally: `bt upgrade` is idempotent, and skipping it whenever a format version is
-     * already declared would leave a 2023-07-draft package (which problemtools accepts, so it does
-     * reach this point) at a version the judge refuses to grade.
+     * Writes index.html and problem.css for [problemDir]'s statement into it, using the cs30-problem-formatter
+     * image (backend/problem-formatter): stock bapctools builds the statement, make4ht turns it into HTML.
+     * A file-I/O problem's statement is rendered from a copy under [scratch] ([FileIoProblem.statementSource]).
      */
-    private fun upgradeProblemPackage(problemDir: java.io.File) {
-        val problemYaml = java.io.File(problemDir, "problem.yaml")
-        if (!problemYaml.isFile) {
-            log.warn("No problem.yaml in {}, skipping upgrade", problemDir)
-            return
-        }
+    private fun renderStatement(problemDir: java.io.File, scratch: java.io.File) {
+        val name = problemDir.name
+        val statementDir = FileIoProblem.statementSource(problemDir, java.io.File(scratch, "statement-src"))
+        val path = statementDir.toPath()
+        // The container writes into this folder, so it runs as its owner, not as root.
+        val user = "${java.nio.file.Files.getAttribute(path, "unix:uid")}:${java.nio.file.Files.getAttribute(path, "unix:gid")}"
+        val command = listOf(
+            dockerPath, "run", "--rm", "--network=none", "--user", user,
+            "-v", "${statementDir.absolutePath}:/problem/$name",
+            FORMATTER_IMAGE, "/problem/$name",
+        )
 
-        log.info("Upgrading problem package: {}", problemDir.name)
-        val process = ProcessBuilder(btPath, "upgrade", "--no-bar")
-            .directory(problemDir)
-            .redirectErrorStream(true)
-            .start()
+        log.info("Rendering statement: {}", name)
+        val process = ProcessBuilder(command).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()
         if (process.waitFor() != 0) {
-            val hint = if (output.contains("No such file", ignoreCase = true) ||
-                output.contains("Cannot run program", ignoreCase = true)
-            ) {
-                " (bapctools not found at '$btPath'; install it and/or set bt.path)"
-            } else ""
-            throw RuntimeException("Failed to upgrade problem package: ${problemDir.name}$hint\n${output.takeLast(1000)}")
+            val hint = when {
+                output.contains("Unable to find image", ignoreCase = true) ||
+                    output.contains("pull access denied", ignoreCase = true) ->
+                    " (build the image: docker build -t $FORMATTER_IMAGE backend/problem-formatter)"
+                output.contains("permission denied", ignoreCase = true) ->
+                    " (Try running with sudo or add your user to the docker group: sudo usermod -aG docker \$USER)"
+                else -> ""
+            }
+            throw RuntimeException("Failed to render statement: $name$hint\n${output.takeLast(2000)}")
         }
-        log.info("Upgraded: {}\n{}", problemDir.name, output.trim())
+        if (statementDir != problemDir) {
+            for (file in listOf("index.html", "problem.css")) {
+                java.io.File(statementDir, file).copyTo(java.io.File(problemDir, file), overwrite = true)
+            }
+        }
+        log.info("Rendered: {}", name)
     }
 
     /**
@@ -337,7 +280,8 @@ open class GitService(
 
     /**
      * Adds all problems from a root directory to the global problem repository.
-     * Converts each problem to HTML first, then moves the folders to problemGitRepo/problemName/.
+     * Renders each statement first ([renderStatement]), then moves the folders to
+     * problemGitRepo/problemName/.
      */
     fun addProblemsToRepo(
         problemGitRepo: String,
@@ -358,74 +302,15 @@ open class GitService(
 
         log.info("Found {} problem(s) to process: {}", problemDirs.size, problemDirs.map { it.name })
 
-        // Create temp directory for HTML output
-        val tempDir = java.io.File.createTempFile("problemtools", "").apply {
+        val tempDir = java.io.File.createTempFile("statement", "").apply {
             delete()
             mkdirs()
         }
 
         try {
-            // Check if problemtools image exists, pull if not
-            val imageCheck = ProcessBuilder(dockerPath, "image", "inspect", "problemtools/full:latest")
-                .redirectErrorStream(true)
-                .start()
-            if (imageCheck.waitFor() != 0) {
-                log.info("Pulling problemtools/full:latest image...")
-                val pullProcess = ProcessBuilder(dockerPath, "pull", "problemtools/full:latest")
-                    .redirectErrorStream(true)
-                    .start()
-                val pullOutput = pullProcess.inputStream.bufferedReader().readText()
-                if (pullProcess.waitFor() != 0) {
-                    val hint = if (pullOutput.contains("permission denied", ignoreCase = true)) {
-                        " (Try running with sudo or add your user to the docker group: sudo usermod -aG docker \$USER)"
-                    } else ""
-                    throw RuntimeException("Failed to pull problemtools/full:latest image$hint")
-                }
-                log.info("Image pulled successfully.")
-            }
-
-            // First, convert all problems to HTML (reading from source directory)
+            // Render every problem before moving any, so one bad statement adds nothing.
             for (problemDir in problemDirs) {
-                val problemName = problemDir.name
-                log.info("Converting to HTML: {}", problemName)
-
-                // Run docker to convert problem to HTML (read from source, output to temp).
-                // CSS is copied to the output directory by default (no flag needed) — passing
-                // -c would set --no-css and suppress it.
-                val statementDir = FileIoProblem.statementSource(problemDir, java.io.File(tempDir, "statement-src"))
-                val dockerProcess = ProcessBuilder(
-                    dockerPath, "run", "--rm",
-                    "-v", "${statementDir.parentFile.absolutePath}:/problems:ro",
-                    "-v", "${tempDir.absolutePath}:/output",
-                    "--entrypoint", "problem2html",
-                    "problemtools/full:latest",
-                    "-d", "/output/$problemName",
-                    "/problems/$problemName"
-                )
-                    .redirectErrorStream(true)
-                    .start()
-                val convertOutput = dockerProcess.inputStream.bufferedReader().readText()
-
-                if (dockerProcess.waitFor() != 0) {
-                    val hint = if (convertOutput.contains("permission denied", ignoreCase = true)) {
-                        " (Try running with sudo or add your user to the docker group: sudo usermod -aG docker \$USER)"
-                    } else ""
-                    throw RuntimeException(
-                        "Failed to convert problem: $problemName$hint\n${convertOutput.takeLast(1000)}"
-                    )
-                }
-                log.info("Converted: {}", problemName)
-
-                // Delete old HTML/CSS files if they exist in the source folder
-                java.io.File(problemDir, "index.html").delete()
-                java.io.File(problemDir, "problem.css").delete()
-
-                // Copy the HTML files into the source problem folder
-                val htmlSource = java.io.File(tempDir, problemName)
-                htmlSource.copyRecursively(problemDir, overwrite = true)
-
-                // Clean up this problem's temp output
-                htmlSource.deleteRecursively()
+                renderStatement(problemDir, java.io.File(tempDir, problemDir.name))
             }
 
             // Now move all problem folders (with HTML/CSS) to the repo
@@ -447,8 +332,6 @@ open class GitService(
                     problemDir.copyRecursively(destPath, overwrite = true)
                     problemDir.deleteRecursively()
                 }
-                // Upgrade the pool copy so the judge can grade it. Sources stay legacy.
-                upgradeProblemPackage(destPath)
 
                 movedProblems.add(problemName)
                 log.info("Moved: {}", problemName)

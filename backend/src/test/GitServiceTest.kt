@@ -23,7 +23,7 @@ class GitServiceTest {
 
     @BeforeEach
     fun setUp() {
-        gitService = GitService("docker", "bt", "test@cs30.edu", "CS30 Test", mockk<LoginSessionRepository>(relaxed = true))
+        gitService = GitService("docker", "test@cs30.edu", "CS30 Test", mockk<LoginSessionRepository>(relaxed = true))
         repo = File(tempDir, "students").absolutePath
         gitService.initGitRepo(repo)
     }
