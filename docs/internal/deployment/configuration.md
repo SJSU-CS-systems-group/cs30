@@ -67,7 +67,6 @@ The two secrets are `PROD_DB_PASSWORD` and `PROD_GOOGLE_CLIENT_SECRET` (GitHub â
 | `cs30.kiosk.cookie-max-age-seconds` | `-1` | `-1` = browser-session scoped |
 | `cs30.kiosk.blocked-message` | (guidance text) | Message on the kiosk 403 page |
 | `docker.path` | `/usr/bin/docker` | Docker binary the backend uses for git ops |
-| `bt.path` | `bt` | bapctools binary; `addproblem` runs `bt upgrade` on the pool copy |
 | `canvas.url` | `https://sjsu.instructure.com` | Canvas instance the CLI's Canvas commands talk to; read by the CLI, the server never uses it |
 | `canvas.token` | (empty) | Canvas API token, read by the CLI; set via `CANVAS_TOKEN` on the machine running the commands, never commit it |
 | `editor.max-custom-test-cases` | `1` | Custom inputs the editor allows on a run |

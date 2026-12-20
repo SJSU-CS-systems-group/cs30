@@ -359,11 +359,11 @@ Success `200`: `{ "success": true, "problemName": "<name>" }`
 
 Error responses: `400` (empty or corrupt ZIP, blank `problemGitRepo`, ZIP with ≠ 1 top-level dir),
 `401` (bad/expired token), `403` (course not owned by this TA), `404` (course not found),
-`500` (Docker conversion failed, `bt upgrade` failed, git commit failed).
+`500` (statement rendering failed, git commit failed).
 
-The server extracts the ZIP, runs `problem2html` via Docker to render the statement to HTML, optionally
-runs `bt upgrade` if bapctools is installed (non-fatal if absent — see `bt.path` in the configuration
-reference), and commits to the course's `problemGitRepo` git repo.
+The server extracts the ZIP, then runs the `cs30-problem-formatter` image (`backend/problem-formatter/`) on it: bapctools
+builds the statement and make4ht renders it to `index.html` and `problem.css`. Packages are expected in
+problem format 2025-09; they are not upgraded. It then commits the problem to the course's `problemGitRepo` git repo.
 
 ---
 
