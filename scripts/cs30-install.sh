@@ -28,9 +28,11 @@ POOL_GROUP=cs30problems
 CERT_DIR=/etc/ssl/cs30
 BACKEND_HOME=/home/$BACKEND_USER
 JUDGE_HOME=/home/$JUDGE_USER
-POOL_DIR=$BACKEND_HOME/problems
-STUDENTS_DIR=$BACKEND_HOME/students
+REPOS_DIR=$BACKEND_HOME/course-repos
+POOL_DIR=$REPOS_DIR/problems
+STUDENTS_DIR=$REPOS_DIR/students
 BACKEND_CONF=$BACKEND_HOME/.config/cs30.properties
+COURSE_FILE=$BACKEND_HOME/course.yml
 JUDGE_CONF=$JUDGE_HOME/judge.properties
 BACKUP_DIR=/var/backups/cs30-db
 REPO=SJSU-CS-systems-group/cs30
@@ -58,6 +60,10 @@ command -v apt-get >/dev/null || die "only Ubuntu/Debian (apt) is supported"
 step "Certificate"
 [ -f "$CERT_DIR/fullchain.pem" ] && [ -f "$CERT_DIR/privkey.pem" ] || die \
   "put the certificate in $CERT_DIR/fullchain.pem and the key in $CERT_DIR/privkey.pem, then re-run"
+# A symlink into /etc/letsencrypt would pass these checks but stay unreadable to the backend.
+for f in fullchain.pem privkey.pem; do
+  [ -L "$CERT_DIR/$f" ] && die "$CERT_DIR/$f is a symlink; copy the real file in (cp -L), then re-run"
+done
 log "found $CERT_DIR/fullchain.pem and privkey.pem"
 
 step "Settings"
@@ -92,18 +98,19 @@ done
 log "$BACKEND_USER, $JUDGE_USER in $POOL_GROUP and docker"
 
 step "Directories"
-install -d -m 755 "$APP_ROOT" "$APP_ROOT/scripts"
+install -d -m 755 "$APP_ROOT" "$APP_ROOT/scripts" "$APP_ROOT/releases"
 install -d -o "$BACKEND_USER" -g "$BACKEND_USER" -m 700 "$BACKEND_HOME/.config" "$BACKUP_DIR"
 # The judge reads the pool through the backend's home: traverse only, no listing.
-setfacl -m g:"$POOL_GROUP":x "$BACKEND_HOME"
+install -d -o "$BACKEND_USER" -g "$BACKEND_USER" -m 750 "$REPOS_DIR"
+setfacl -m g:"$POOL_GROUP":x "$BACKEND_HOME" "$REPOS_DIR"
 install -d -o "$BACKEND_USER" -g "$POOL_GROUP" -m 2750 "$POOL_DIR"
 setfacl -d -m g:"$POOL_GROUP":rX "$POOL_DIR"
 install -d -o "$BACKEND_USER" -g "$BACKEND_USER" -m 2700 "$STUDENTS_DIR"
 for d in "$POOL_DIR" "$STUDENTS_DIR"; do
   [ -d "$d/.git" ] || sudo -u "$BACKEND_USER" git -C "$d" init -q
 done
-chgrp "$BACKEND_USER" "$CERT_DIR" "$CERT_DIR/privkey.pem"
-chmod 750 "$CERT_DIR"; chmod 640 "$CERT_DIR/privkey.pem"
+chgrp "$BACKEND_USER" "$CERT_DIR" "$CERT_DIR/fullchain.pem" "$CERT_DIR/privkey.pem"
+chmod 750 "$CERT_DIR"; chmod 640 "$CERT_DIR/fullchain.pem" "$CERT_DIR/privkey.pem"
 log "problem pool $POOL_DIR, student repos $STUDENTS_DIR"
 
 step "Database and backend config"
@@ -168,6 +175,50 @@ judge.sandbox.memory-mb=2560
 judge.sandbox.group=$POOL_GROUP
 EOF
   log "wrote $JUDGE_CONF"
+fi
+
+step "Course template"
+if [ -f "$COURSE_FILE" ]; then
+  log "$COURSE_FILE exists, keeping it"
+else
+  admin=$(sed -n 's|^admin-email=||p' "$BACKEND_CONF")
+  year=$(date +%Y)
+  install -o "$BACKEND_USER" -g "$BACKEND_USER" -m 644 /dev/null "$COURSE_FILE"
+  cat > "$COURSE_FILE" <<EOF
+# Course definition for: cs30 --token <token> addcourse --course-file $COURSE_FILE
+# Edit every TODO, then load it. Re-running addcourse updates the course instead of duplicating it.
+# Problem names must match folders in the problem pool (add them with addproblems).
+
+code: CHANGEME               # TODO course code, e.g. CS-200
+year: $year
+semester: Fall               # TODO Fall, Spring, Summer, ...
+startDate: "$year-01-01"     # TODO yyyy-MM-dd
+endDate: "$year-12-31"       # TODO yyyy-MM-dd
+studentGitRepo: $STUDENTS_DIR
+problemGitRepo: $POOL_DIR
+language: Python             # default for every problem: Python, Java, C, C++
+
+sections:
+  - number: 1
+    tas:                     # TAs sign in at /ta. Older files may use a single "ta: <email>"
+      - $admin
+    students:                # TODO student Google emails
+      - student1@example.edu
+    labs:
+      - number: 1
+        startDateTime: "$year-01-01T10:00:00"   # TODO yyyy-MM-ddTHH:mm:ss, server timezone
+        endDateTime: "$year-01-01T11:15:00"
+        problems:
+          - name: CHANGEME   # TODO problem folder name
+          #   language: Java # optional, overrides the course language
+          #   note: "Extra credit"  # optional, shown with the problem
+  # More sections repeat the same shape:
+  # - number: 2
+  #   tas: [ta2@example.edu]
+  #   students: [...]
+  #   labs: [...]
+EOF
+  log "wrote $COURSE_FILE"
 fi
 
 step "Services"
@@ -246,12 +297,11 @@ $(printf '\033[1mcs30 is running at %s\033[0m' "$domain")
 
 Next:
   1. Sign in at $domain/admin with the admin email and create a CLI token.
-  2. In a course YAML set
-       problemGitRepo: $POOL_DIR
-       studentGitRepo: $STUDENTS_DIR
-     then:  cs30 --token <token> addcourse --course-file course.yml
+  2. Fill in the course template (repo paths are already set), then load it:
+       sudo nano $COURSE_FILE
+       cs30 --token <token> addcourse --course-file $COURSE_FILE
   3. Add problems (2025-09 packages; the folder must be readable by $BACKEND_USER):
-       cs30 --token <token> addproblems <dir>
+       cs30 --token <token> addproblems --problems-dir <dir> --course-code <code> --year <year> --semester <semester>
 
 Later: 'sudo cs30-update' installs new releases, 'sudo journalctl -u cs30 -f' shows logs.
 EOF
