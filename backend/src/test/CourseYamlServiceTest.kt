@@ -38,10 +38,8 @@ class CourseYamlServiceTest {
     ): Course {
         val course = Course(
             id = "course-$section",
-            code = "CMPE30",
+            code = "CMPE30-F26-S$section",
             section = section,
-            year = 2026,
-            semester = "Fall",
             startDate = utc(2026, 8, 19, 0, 0),
             endDate = utc(2026, 12, 15, 0, 0),
             language = "Java",
@@ -97,10 +95,8 @@ class CourseYamlServiceTest {
         val reimported = parsed.sections.map { sectionInput ->
             val course = Course(
                 id = "course-${sectionInput.number}",
-                code = parsed.code,
+                code = sectionInput.code,
                 section = sectionInput.number,
-                year = parsed.year,
-                semester = parsed.semester,
                 startDate = appTimeZoneService.toUtc(parsed.startDate.atStartOfDay()),
                 endDate = appTimeZoneService.toUtc(parsed.endDate.atStartOfDay()),
                 language = parsed.language,
@@ -150,5 +146,53 @@ class CourseYamlServiceTest {
         )
         val parsed: CourseInput = service.mapper.readValue(yaml)
         assertEquals(listOf("amy@sjsu.edu", "zoe@sjsu.edu"), parsed.sections.single().taEmails())
+    }
+
+    @Test
+    fun `each section is written with its own code, and the file has no top-level code, year or semester`() {
+        val yaml = service.render(listOf(course(1), course(2)))
+
+        assertTrue(yaml.contains("code: \"CMPE30-F26-S1\"") || yaml.contains("code: CMPE30-F26-S1"), yaml)
+        assertTrue(yaml.contains("code: \"CMPE30-F26-S2\"") || yaml.contains("code: CMPE30-F26-S2"), yaml)
+        assertFalse(Regex("^(code|year|semester):", RegexOption.MULTILINE).containsMatchIn(yaml), yaml)
+    }
+
+    @Test
+    fun `parse reads a rendered file back`(@org.junit.jupiter.api.io.TempDir dir: java.io.File) {
+        val sections = listOf(course(1), course(2))
+        val file = java.io.File(dir, "course.yml").apply { writeText(service.render(sections)) }
+
+        assertEquals(service.toInput(sections), service.parse(file))
+    }
+
+    @Test
+    fun `parse refuses the old format and says what to change`(@org.junit.jupiter.api.io.TempDir dir: java.io.File) {
+        val file = java.io.File(dir, "course.yml").apply {
+            writeText(
+                """
+                code: CS30
+                year: 2026
+                semester: Fall
+                startDate: "2026-09-01"
+                endDate: "2026-12-15"
+                sections:
+                  - number: 1
+                """.trimIndent()
+            )
+        }
+
+        val error = org.junit.jupiter.api.assertThrows<IllegalArgumentException> { service.parse(file) }
+
+        assertTrue(error.message!!.contains("old format (code, year, semester at the top)"), error.message)
+        assertTrue(error.message!!.contains("- code: CS30-F26-S1"), error.message)
+    }
+
+    @Test
+    fun `findCoursesInRepo lists the courses stored in that repo`() {
+        val one = course(1)
+        val two = course(2)
+        io.mockk.every { courseRepository.findByStudentGitRepo("/repos/students") } returns listOf(two, one)
+
+        assertEquals(listOf(one, two), service.findCoursesInRepo("/repos/students"))
     }
 }

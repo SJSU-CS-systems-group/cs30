@@ -51,44 +51,35 @@ java -jar cs30-1.0-SNAPSHOT.jar addlab --lab-file=./lab.yml
 
 | Option | Required | Meaning |
 |---|---|---|
-| `--course-code <code>` | yes | e.g. `CS30` |
-| `--year <int>` | yes | |
-| `--semester <str>` | yes | e.g. `Summer` |
-| `--section <str>` | yes | a section number, or `all` |
+| `--course-code <code>` | yes | the course's unique code, e.g. `CS30-SU26-S1` |
 | `--end-date <date>` | yes | new end date, `yyyy-MM-dd` |
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar changeenddate \
-  --course-code=CS30 --year=2026 --semester=Summer --section=all --end-date=2026-08-15
+  --course-code=CS30-SU26-S1 --end-date=2026-08-15
 ```
 
-### `removecourse` — delete a course/section (database)
+### `removecourse` — delete a course (database)
 Removes the section from the database. (It only removes a course that is past its end date.)
 
 | Option | Required | Meaning |
 |---|---|---|
-| `--course-code <code>` | yes | |
-| `--year <int>` | yes | |
-| `--semester <str>` | yes | |
-| `--section <str>` | yes | a section number, or `all` |
+| `--course-code <code>` | yes | the course's unique code, e.g. `CS30-SU26-S1` |
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar removecourse \
-  --course-code=CS30 --year=2024 --semester=Fall --section=1
+  --course-code=CS30-F24-S1
 ```
 
 ### `findcourse` — show a course and its students (read-only)
 
 | Option | Required | Meaning |
 |---|---|---|
-| `--course-code <code>` | yes | |
-| `--year <int>` | yes | |
-| `--semester <str>` | yes | |
-| `--section <str>` | yes | a section number, or `all` |
+| `--course-code <code>` | yes | the course's unique code, e.g. `CS30-SU26-S1` |
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar findcourse \
-  --course-code=CS30 --year=2026 --semester=Summer --section=all
+  --course-code=CS30-SU26-S1
 ```
 
 ---
@@ -99,18 +90,15 @@ java -jar cs30-1.0-SNAPSHOT.jar findcourse \
 
 | Option | Required | Meaning |
 |---|---|---|
-| `--course-code <code>` | yes | |
-| `--year <int>` | yes | |
-| `--semester <str>` | yes | |
-| `--section <int>` | yes | |
+| `--course-code <code>` | yes | the course's unique code, e.g. `CS30-SU26-S1` |
 | `--email <email>` | yes | student email |
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar addstudent \
-  --course-code=CS30 --year=2026 --semester=Summer --section=1 --email=jane@sjsu.edu
+  --course-code=CS30-SU26-S1 --email=jane@sjsu.edu
 
 java -jar cs30-1.0-SNAPSHOT.jar removestudent \
-  --course-code=CS30 --year=2026 --semester=Summer --section=1 --email=jane@sjsu.edu
+  --course-code=CS30-SU26-S1 --email=jane@sjsu.edu
 ```
 
 ### `findstudent` — list a student's courses (read-only)
@@ -138,20 +126,17 @@ casing, and a TA whose stored address differs in case can still sign in.
 
 | Option | Required | Meaning |
 |---|---|---|
-| `--course-code <code>` | yes | |
-| `--year <int>` | yes | |
-| `--semester <str>` | yes | |
-| `--section <int>` | yes | |
+| `--course-code <code>` | yes | the course's unique code, e.g. `CS30-SU26-S1` |
 | `--email <email>` | yes | The TA to add or remove |
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar addta \
-  --course-code=CS30 --year=2026 --semester=Summer --section=1 --email=ta1@sjsu.edu
+  --course-code=CS30-SU26-S1 --email=ta1@sjsu.edu
 java -jar cs30-1.0-SNAPSHOT.jar addta \
-  --course-code=CS30 --year=2026 --semester=Summer --section=1 --email=ta2@sjsu.edu
+  --course-code=CS30-SU26-S1 --email=ta2@sjsu.edu
 
 java -jar cs30-1.0-SNAPSHOT.jar removeta \
-  --course-code=CS30 --year=2026 --semester=Summer --section=1 --email=ta1@sjsu.edu
+  --course-code=CS30-SU26-S1 --email=ta1@sjsu.edu
 ```
 
 `findcourse` lists the section's TAs.
@@ -173,14 +158,12 @@ and commits it to the course's problem pool repo. Uses the `cs30.cli.token` alre
 | Option | Required | Meaning |
 |---|---|---|
 | `--problem-zip <path>` | yes | Path to the problem ZIP file |
-| `--course-code <code>` | yes | Course code, e.g. `CS-200` |
-| `--year <n>` | yes | Course year |
-| `--semester <name>` | yes | e.g. `Fall` or `Spring` |
+| `--course-code <code>` | yes | the course's unique code, e.g. `CS30-SU26-S1` |
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar addproblem \
   --problem-zip=./babyshark.zip \
-  --course-code=CS-200 --year=2026 --semester=Fall
+  --course-code=CS200-F26-S1
 ```
 
 ### `addproblems` — add every problem in a folder (problem pool)
@@ -218,17 +201,14 @@ These change the **database** (the course's copy of the problem), not the pool.
 
 | Option | Required | Meaning |
 |---|---|---|
-| `--course-code <code>` | yes | |
-| `--year <int>` | yes | |
-| `--semester <str>` | yes | |
-| `--section <int>` | yes | |
+| `--course-code <code>` | yes | the course's unique code, e.g. `CS30-SU26-S1` |
 | `--lab <int>` | yes | lab number |
 | `--problem-name <name>` | yes | |
 | `--language <str>` | yes | e.g. `python`, `java`, `cpp` |
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar updateproblemlanguage \
-  --course-code=CS30 --year=2026 --semester=Summer --section=1 --lab=1 \
+  --course-code=CS30-SU26-S1 --lab=1 \
   --problem-name=babyshark --language=java
 ```
 
@@ -237,15 +217,12 @@ Deletes the lab from the course. The problem pool is not touched.
 
 | Option | Required | Meaning |
 |---|---|---|
-| `--course-code <code>` | yes | |
-| `--year <int>` | yes | |
-| `--semester <str>` | yes | |
-| `--section <int>` | yes | |
+| `--course-code <code>` | yes | the course's unique code, e.g. `CS30-SU26-S1` |
 | `--lab <int>` | yes | lab number to cancel |
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar cancellab \
-  --course-code=CS30 --year=2026 --semester=Summer --section=1 --lab=4
+  --course-code=CS30-SU26-S1 --lab=4
 ```
 
 ---
@@ -257,14 +234,11 @@ Checks each problem the course references against the problem pool and lists any
 
 | Option | Required | Meaning |
 |---|---|---|
-| `--course-code <code>` | yes | |
-| `--year <int>` | yes | |
-| `--semester <str>` | yes | |
-| `--section <str>` | yes | a section number, or `all` |
+| `--course-code <code>` | yes | the course's unique code, e.g. `CS30-SU26-S1` |
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar validatecourse \
-  --course-code=CS30 --year=2026 --semester=Summer --section=all
+  --course-code=CS30-SU26-S1
 ```
 
 ---
@@ -328,9 +302,6 @@ the start, `due_at` and `lock_at` from the end.
 | Option | Required | Meaning |
 |---|---|---|
 | `--cs30-course-code <code>` | yes | cs30 course to read |
-| `--cs30-year <int>` | yes | |
-| `--cs30-semester <str>` | yes | |
-| `--cs30-section <int>` | yes | |
 | `--cs30-lab <int>` | yes | Lab whose problems become assignments |
 | `--canvas-course <id or name>` | yes | Canvas course id, or a name/code fragment that matches exactly one course; a miss lists the active courses |
 | `--canvas-section <name>` | no | Scope the dates to one Canvas section, for a course that holds several |
@@ -341,8 +312,7 @@ the start, `due_at` and `lock_at` from the end.
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar course2canvas \
-  --cs30-course-code=CS30 --cs30-year=2026 --cs30-semester=Spring \
-  --cs30-section=1 --cs30-lab=1 \
+  --cs30-course-code=CS30-S26-S1 --cs30-lab=1 \
   --canvas-course=12345 --rubric="Lab Rubric"
 ```
 
@@ -368,9 +338,6 @@ easy to spot.
 | Option | Required | Meaning |
 |---|---|---|
 | `--cs30-course-code <code>` | yes | cs30 course code, or a fragment of one that matches exactly one course |
-| `--cs30-year <int>` | no | Narrows the match |
-| `--cs30-semester <str>` | no | Narrows the match; may be a fragment (`fa` is Fall) |
-| `--cs30-section <int>` | no | Narrows the match |
 | `--cs30-lab <int>` | yes | Lab whose submissions are mirrored |
 | `--canvas-course <id or name>` | yes | Canvas course id, or a name/code fragment that matches exactly one course |
 | `--dryrun` / `--no-dryrun` | no | Dry run is the default |
@@ -378,8 +345,7 @@ easy to spot.
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar submissions2canvas \
-  --cs30-course-code=CS30 --cs30-year=2026 --cs30-semester=Spring \
-  --cs30-section=1 --cs30-lab=1 --canvas-course=12345
+  --cs30-course-code=CS30-S26-S1 --cs30-lab=1 --canvas-course=12345
 ```
 
 Both courses can be named by a fragment, so the short form is usually enough:
@@ -390,9 +356,9 @@ java -jar cs30-1.0-SNAPSHOT.jar submissions2canvas \
 ```
 
 `--cs30-course-code` is matched by the server, case-insensitively, as a substring of the code, with an
-exact code winning outright (`CS30` resolves even when `CS30A` exists). `--cs30-year`,
-`--cs30-semester` and `--cs30-section` only narrow the candidates, so they are needed only when the
-code alone fits more than one course. The search covers the courses your token may read: every course
+exact code winning outright (`CS30-F26-S1` resolves even when `CS30-F26-S10` exists). A fragment
+is enough whenever it fits only one course; give more of the code, or all of it, when it fits
+several. The search covers the courses your token may read: every course
 with the admin token, only your own sections with a TA token. `--canvas-course` works the same way
 against the Canvas course name and course code, unless it is all digits, in which case it is the
 course id. Both print the course they picked before doing anything.

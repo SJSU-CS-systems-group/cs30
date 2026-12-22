@@ -8,8 +8,6 @@ data class TaSectionInfo(
     val courseId: String,
     val courseCode: String,
     val section: Int,
-    val year: Int,
-    val semester: String,
     val students: List<TaStudentInfo>
 )
 

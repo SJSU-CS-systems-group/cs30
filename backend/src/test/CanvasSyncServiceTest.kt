@@ -42,7 +42,7 @@ class CanvasSyncServiceTest {
 
     private fun course(studentGitRepo: String = repo.path): Course {
         val course = Course(
-            code = "CS30", section = 1, year = 2026, semester = "Spring",
+            code = "CS30", section = 1,
             studentGitRepo = studentGitRepo,
             students = mutableSetOf("zed@sjsu.edu", "amy@sjsu.edu"),
         )
@@ -59,7 +59,7 @@ class CanvasSyncServiceTest {
     }
 
     private fun stubCourse(course: Course?) {
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS30", 2026, "Spring", 1) } returns course
+        every { courseRepository.findByCode("CS30") } returns course
     }
 
     /** Lays down what the server writes for a submission: the metadata file and the source it points at. */
@@ -76,7 +76,7 @@ class CanvasSyncServiceTest {
     fun `labPlan flattens the lab with sorted students and distinct sorted problems`() {
         stubCourse(course())
 
-        val plan = service.labPlan("CS30", 2026, "Spring", 1, 1)
+        val plan = service.labPlan("CS30", 1)
 
         assertEquals("CS30", plan.courseCode)
         assertEquals(1, plan.section)
@@ -94,7 +94,7 @@ class CanvasSyncServiceTest {
         // never graded, so they must never reach Canvas either.
         stubCourse(course().apply { taEmails.add("amy@sjsu.edu") })
 
-        val plan = service.labPlan("CS30", 2026, "Spring", 1, 1)
+        val plan = service.labPlan("CS30", 1)
 
         assertEquals(listOf("zed@sjsu.edu"), plan.studentEmails)
     }
@@ -103,7 +103,7 @@ class CanvasSyncServiceTest {
     fun `labPlan leaves every TA off the roster, not only the first`() {
         stubCourse(course().apply { taEmails.addAll(listOf("amy@sjsu.edu", "ZED@sjsu.edu")) })
 
-        val plan = service.labPlan("CS30", 2026, "Spring", 1, 1)
+        val plan = service.labPlan("CS30", 1)
 
         assertTrue(plan.studentEmails.isEmpty(), "both roster members are TAs here: ${plan.studentEmails}")
     }
@@ -112,16 +112,16 @@ class CanvasSyncServiceTest {
     fun `labPlan names the missing course`() {
         stubCourse(null)
 
-        val e = assertThrows(IllegalArgumentException::class.java) { service.labPlan("CS30", 2026, "Spring", 1, 1) }
-        assertEquals("Course not found: CS30 (Section 1, Semester Spring, Year 2026)", e.message)
+        val e = assertThrows(IllegalArgumentException::class.java) { service.labPlan("CS30", 1) }
+        assertEquals("Course not found: CS30", e.message)
     }
 
     @Test
     fun `labPlan names the missing lab and lists the ones there are`() {
         stubCourse(course())
 
-        val e = assertThrows(IllegalArgumentException::class.java) { service.labPlan("CS30", 2026, "Spring", 1, 9) }
-        assertEquals("Lab 9 not found in CS30 section 1. Labs: 1", e.message)
+        val e = assertThrows(IllegalArgumentException::class.java) { service.labPlan("CS30", 9) }
+        assertEquals("Lab 9 not found in CS30. Labs: 1", e.message)
     }
 
     @Test
@@ -129,7 +129,7 @@ class CanvasSyncServiceTest {
         stubCourse(course())
         writeSubmission("amy@sjsu.edu")
 
-        val submissions = service.bestSubmissions("CS30", 2026, "Spring", 1, 1, "babyshark")
+        val submissions = service.bestSubmissions("CS30", 1, "babyshark")
 
         assertEquals(1, submissions.size)
         val (email, best) = submissions.single()
@@ -144,10 +144,10 @@ class CanvasSyncServiceTest {
     @Test
     fun `bestSubmissions is empty when nobody submitted or the course has no repo`() {
         stubCourse(course())
-        assertTrue(service.bestSubmissions("CS30", 2026, "Spring", 1, 1, "babyshark").isEmpty())
+        assertTrue(service.bestSubmissions("CS30", 1, "babyshark").isEmpty())
 
         stubCourse(course(studentGitRepo = ""))
-        assertTrue(service.bestSubmissions("CS30", 2026, "Spring", 1, 1, "babyshark").isEmpty())
+        assertTrue(service.bestSubmissions("CS30", 1, "babyshark").isEmpty())
     }
 
     @Test
@@ -157,8 +157,8 @@ class CanvasSyncServiceTest {
         stubCourse(course(studentGitRepo = File(repo, "nowhere").path))
 
         for (name in listOf("unknown", "../../etc", "babyshark/../tenkinds")) {
-            val e = assertThrows(IllegalArgumentException::class.java, { service.bestSubmissions("CS30", 2026, "Spring", 1, 1, name) }, name)
-            assertTrue(e.message!!.startsWith("Problem '$name' is not in lab 1 of CS30 section 1"), e.message)
+            val e = assertThrows(IllegalArgumentException::class.java, { service.bestSubmissions("CS30", 1, name) }, name)
+            assertTrue(e.message!!.startsWith("Problem '$name' is not in lab 1 of CS30"), e.message)
             assertTrue(e.message!!.contains("babyshark, tenkinds"), "the lab's problems are listed: ${e.message}")
         }
     }
@@ -176,73 +176,59 @@ class CanvasSyncServiceTest {
     private val future = LocalDateTime.of(2099, 1, 1, 0, 0)
     private val past = LocalDateTime.of(2000, 1, 1, 0, 0)
 
-    private fun named(code: String, year: Int, semester: String, section: Int, endDate: LocalDateTime = future) =
-        Course(code = code, year = year, semester = semester, section = section, endDate = endDate)
+    private fun named(code: String, section: Int = 1, endDate: LocalDateTime = future) =
+        Course(code = code, section = section, endDate = endDate)
 
     @Test
     fun `a fragment of the code matches the course it fits`() {
-        val cs30 = named("CS30", 2026, "Fall", 1)
+        val cs30 = named("CS30-F26-S1")
 
-        assertEquals(listOf(cs30), matchCourses(listOf(named("CS46A", 2026, "Fall", 1), cs30), CourseQuery("cs3")))
+        assertEquals(listOf(cs30), matchCourses(listOf(named("CS46A-F26-S1"), cs30), CourseQuery("cs3")))
     }
 
     @Test
     fun `an exact code wins over a course whose code merely contains it`() {
-        val cs30 = named("CS30", 2026, "Fall", 1)
-        val cs30a = named("CS30A", 2026, "Fall", 1)
+        val s1 = named("CS30-F26-S1")
+        val s10 = named("CS30-F26-S10", 10)
 
-        assertEquals(listOf(cs30), matchCourses(listOf(cs30a, cs30), CourseQuery("cs30")))
-        assertEquals(listOf(cs30a), matchCourses(listOf(cs30a, cs30), CourseQuery("cs30a")))
+        assertEquals(listOf(s1), matchCourses(listOf(s10, s1), CourseQuery("cs30-f26-s1")))
+        assertEquals(listOf(s10), matchCourses(listOf(s10, s1), CourseQuery("cs30-f26-s10")))
     }
 
     @Test
-    fun `year, semester fragment and section narrow the match`() {
-        val fall25 = named("CS30", 2025, "Fall", 1)
-        val fall26s1 = named("CS30", 2026, "Fall", 1)
-        val fall26s2 = named("CS30", 2026, "Fall", 2)
-        val spring26 = named("CS30", 2026, "Spring", 1)
-        val all = listOf(fall25, fall26s1, fall26s2, spring26)
-
-        assertEquals(listOf(fall26s2), matchCourses(all, CourseQuery("cs30", year = 2026, semester = "fa", section = 2)))
-        assertEquals(listOf(spring26), matchCourses(all, CourseQuery("cs30", semester = "spr")))
-        assertEquals(listOf(fall25), matchCourses(all, CourseQuery("cs30", year = 2025)))
-    }
-
-    @Test
-    fun `several fits are all returned, an excluding filter returns none, no filter is every course`() {
-        val s1 = named("CS30", 2026, "Fall", 1)
-        val s2 = named("CS30", 2026, "Fall", 2)
-        val courses = listOf(s2, s1, named("CS46A", 2026, "Fall", 1))
+    fun `several fits are all returned, an excluding fragment returns none, no filter is every course`() {
+        val s1 = named("CS30-F26-S1")
+        val s2 = named("CS30-F26-S2", 2)
+        val courses = listOf(s2, s1, named("CS46A-F26-S1"))
 
         assertEquals(setOf(s1, s2), matchCourses(courses, CourseQuery("cs30")).toSet())
-        assertTrue(matchCourses(courses, CourseQuery("cs30", section = 9)).isEmpty())
+        assertTrue(matchCourses(courses, CourseQuery("cs30-s26")).isEmpty())
         assertEquals(3, matchCourses(courses, CourseQuery()).size)
     }
 
     @Test
-    fun `findCourses returns refs in listing order, over all courses for the admin and own sections for a TA`() {
-        every { courseRepository.findAll() } returns
-            listOf(named("CS30", 2026, "Fall", 2), named("CS30", 2026, "Fall", 1))
-        every { courseRepository.findByTaEmail("ta@sjsu.edu") } returns listOf(named("CS30", 2026, "Fall", 2))
+    fun `findCourses returns refs in listing order, over all courses for the admin and own courses for a TA`() {
+        every { courseRepository.findAll() } returns listOf(named("CS30-F26-S2", 2), named("CS30-F26-S1"))
+        every { courseRepository.findByTaEmail("ta@sjsu.edu") } returns listOf(named("CS30-F26-S2", 2))
 
         assertEquals(
-            listOf(CourseRef("CS30", 2026, "Fall", 1), CourseRef("CS30", 2026, "Fall", 2)),
+            listOf(CourseRef("CS30-F26-S1", 1), CourseRef("CS30-F26-S2", 2)),
             service.findCourses(CourseQuery("cs30"), null),
         )
         assertEquals(
-            listOf(CourseRef("CS30", 2026, "Fall", 2)),
+            listOf(CourseRef("CS30-F26-S2", 2)),
             service.findCourses(CourseQuery("cs30"), "ta@sjsu.edu"),
         )
     }
 
     @Test
     fun `active keeps only the courses that have not ended, the same set the other commands suggest`() {
-        val ended = named("CS30", 2024, "Fall", 1, endDate = past)
-        val running = named("CS46A", 2026, "Fall", 1)
+        val ended = named("CS30-F24-S1", endDate = past)
+        val running = named("CS46A-F26-S1")
         every { courseRepository.findAll() } returns listOf(ended, running)
         every { courseRepository.findByEndDateAfter(any()) } returns listOf(running)
 
-        assertEquals(listOf(CourseRef("CS46A", 2026, "Fall", 1)), service.findCourses(CourseQuery(active = true), null))
+        assertEquals(listOf(CourseRef("CS46A-F26-S1", 1)), service.findCourses(CourseQuery(active = true), null))
         assertEquals(2, service.findCourses(CourseQuery(), null).size)
     }
 }

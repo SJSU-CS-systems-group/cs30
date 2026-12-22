@@ -149,7 +149,7 @@ fun TaDashboard(ta: TaUser, onLogout: () -> Unit) {
                         Text(
                             when (currentScreen) {
                                 DashboardScreen.SECTIONS -> ta.name
-                                DashboardScreen.STUDENTS -> "${selectedSection?.semester} ${selectedSection?.year}"
+                                DashboardScreen.STUDENTS -> "Students"
                                 DashboardScreen.LABS -> "Labs"
                                 DashboardScreen.LAB_PROBLEMS -> "Lab ${selectedLab?.labNumber} Problems"
                                 DashboardScreen.ACTIVITY_LOG -> selectedStudentEmail ?: ""

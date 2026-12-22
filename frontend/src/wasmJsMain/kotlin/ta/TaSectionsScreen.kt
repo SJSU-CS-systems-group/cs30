@@ -126,11 +126,6 @@ private fun SectionRow(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    "${section.semester} ${section.year}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
                     "$activeCount active / ${section.students.size} students",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (activeCount > 0) TaGreen else MaterialTheme.colorScheme.onSurfaceVariant

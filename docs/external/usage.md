@@ -127,7 +127,7 @@ Get a TA token first by visiting `/ta/login` in a browser. The token appears in 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar addproblem \
   --problem-zip=./problems/babyshark.zip \
-  --course-code=CS-200 --year=2026 --semester=Fall \
+  --course-code=CS200-F26-S1 \
   --token=<ta-token>
 ```
 
@@ -145,19 +145,17 @@ java -jar cs30-1.0-SNAPSHOT.jar addproblems \
 
 ## Step 3 — Write the course file
 
-A course is one YAML file. Here's a complete example:
+A course is one YAML file per student repo, listing every section stored in it. Here's a complete example:
 
 ```yaml
-code: CS30
-year: 2026
-semester: Summer
 startDate: "2026-07-01"
 endDate: "2026-07-31"
 studentGitRepo: /path/to/students
 problemGitRepo: /path/to/problems
 language: Python          # default language for problems that don't set one
 sections:
-  - number: 1
+  - code: CS30-SU26-S1           # this section's unique code
+    number: 1
     tas:                         # optional, one or more
       - ta.section1@sjsu.edu
     labs:
@@ -176,11 +174,15 @@ sections:
 
 What the fields mean:
 
-- `code`, `year`, `semester` — together these identify the course. You'll pass them to most other commands.
 - `startDate`, `endDate` — `yyyy-MM-dd`.
 - `studentGitRepo`, `problemGitRepo` — filesystem paths to the two git repos. Optional, but you'll almost always set them. If set, the tool initializes the repos and drops a copy of the course file into the student repo.
 - `language` — the default problem language. A problem with no `language` of its own uses this.
-- `sections[]` — each has a `number`, an optional `ta`, a list of `labs`, and a list of `students` (emails).
+- `sections[]` — each is its own course. It has:
+  - a `code`, which is unique across the server (e.g. `CS30-SU26-S1`) and is what you pass to `--course-code` in the other commands;
+  - a `number`, which names the `section_N` folder its students' work is stored in, so it must be unique among the sections sharing the student repo and cannot change once loaded;
+  - optional `tas`, a list of `labs`, and a list of `students` (emails).
+
+  Sections that share a student repo belong in the same file.
 - `labs[]` — each has a `number`, a `startDateTime` and `endDateTime` (`yyyy-MM-ddTHH:mm:ss`), and a list of `problems`.
 - `problems[]` — each has a `name` (must match a folder in the problem pool), and optional `language` and `note`.
 
@@ -192,7 +194,9 @@ A ready-to-copy template is in the repo at `templates/courseTemplate.yml`.
 java -jar cs30-1.0-SNAPSHOT.jar addcourse --course-file=./course.yaml
 ```
 
-This creates every section, lab, problem, and enrollment from the file. It's safe to re-run: a section that already exists (same code, year, semester, section) is updated rather than duplicated, so you can edit the file and load it again.
+This creates every section, lab, problem, and enrollment from the file. It's safe to re-run: a section whose `code` already exists is updated rather than duplicated, so you can edit the file and load it again.
+
+Files in the old format, with `code`, `year` and `semester` at the top, are refused with a message showing the new shape: move the code into each section.
 
 ## Step 5 — Check it before the lab
 
@@ -200,7 +204,7 @@ Confirm every problem your course references actually exists in the pool:
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar validatecourse \
-  --course-code=CS30 --year=2026 --semester=Summer --section=all
+  --course-code=CS30-SU26-S1
 ```
 
 It prints a ✓ or ✗ per problem and lists anything missing. Do this before a lab opens — a missing problem means students can't open it.
@@ -209,7 +213,7 @@ You can also see what got loaded:
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar findcourse \
-  --course-code=CS30 --year=2026 --semester=Summer --section=all
+  --course-code=CS30-SU26-S1
 ```
 
 ## Managing the course while it runs
@@ -217,7 +221,7 @@ java -jar cs30-1.0-SNAPSHOT.jar findcourse \
 **Add a student who enrolled late:**
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar addstudent \
-  --course-code=CS30 --year=2026 --semester=Summer --section=1 --email=late@sjsu.edu
+  --course-code=CS30-SU26-S1 --email=late@sjsu.edu
 ```
 
 **Remove a student:** same options with `removestudent`.
@@ -230,7 +234,7 @@ java -jar cs30-1.0-SNAPSHOT.jar findstudent --email=jane.smith@sjsu.edu
 **Add a TA to a section** (a section may have several; run it once per TA):
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar addta \
-  --course-code=CS30 --year=2026 --semester=Summer --section=1 --email=ta@sjsu.edu
+  --course-code=CS30-SU26-S1 --email=ta@sjsu.edu
 ```
 
 **Remove one TA:** same options with `removeta`, naming the TA to remove with `--email`.
@@ -240,22 +244,22 @@ java -jar cs30-1.0-SNAPSHOT.jar addta \
 java -jar cs30-1.0-SNAPSHOT.jar addlab --lab-file=./lab.yml
 ```
 
-**Extend the course end date** (one section or `all`):
+**Extend a section's end date:**
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar changeenddate \
-  --course-code=CS30 --year=2026 --semester=Summer --section=all --end-date=2026-08-15
+  --course-code=CS30-SU26-S1 --end-date=2026-08-15
 ```
 
 **Cancel a lab** (removes the lab and its problems from the course; the problem pool is untouched):
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar cancellab \
-  --course-code=CS30 --year=2026 --semester=Summer --section=1 --lab=4
+  --course-code=CS30-SU26-S1 --lab=4
 ```
 
 **Fix a problem's language in one lab** (database only — doesn't change the pool):
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar updateproblemlanguage \
-  --course-code=CS30 --year=2026 --semester=Summer --section=1 --lab=1 \
+  --course-code=CS30-SU26-S1 --lab=1 \
   --problem-name=babyshark --language=java
 ```
 
@@ -279,15 +283,13 @@ The admin token covers every course; a TA's token covers only the section that T
 **Create one assignment per problem in the lab:**
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar course2canvas \
-  --cs30-course-code=CS30 --cs30-year=2026 --cs30-semester=Summer \
-  --cs30-section=1 --cs30-lab=1 --canvas-course=12345 --rubric="Lab Rubric"
+  --cs30-course-code=CS30-SU26-S1 --cs30-lab=1 --canvas-course=12345 --rubric="Lab Rubric"
 ```
 
 **Then post each student's best submission as a comment:**
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar submissions2canvas \
-  --cs30-course-code=CS30 --cs30-year=2026 --cs30-semester=Summer \
-  --cs30-section=1 --cs30-lab=1 --canvas-course=12345
+  --cs30-course-code=CS30-SU26-S1 --cs30-lab=1 --canvas-course=12345
 ```
 
 Run them in that order, since the second finds the assignments the first created. If your
@@ -299,8 +301,8 @@ problem's note when it has one, so a bonus problem lands on `LAB01-Bonus` and th
 
 The options that name the cs30 course are prefixed `--cs30-` and the Canvas ones `--canvas-`, so the
 two courses are never mixed up. For `submissions2canvas` both can be fragments, as in
-`--cs30-course-code=cs30 --canvas-course="cs 30"`: the year, semester and section are only needed
-when the code fits more than one course, a fragment that fits several courses is an error listing
+`--cs30-course-code=cs30 --canvas-course="cs 30"`: the whole code is only needed when a fragment
+fits more than one course. A fragment that fits several courses is an error listing
 them, and one that fits none lists the active courses to choose from.
 
 No grades are entered. Each assignment is worth 100 points and the comment reports how many test

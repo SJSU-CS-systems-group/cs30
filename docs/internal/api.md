@@ -119,7 +119,7 @@ authenticated student is enrolled in. For the course's TA: every lab of the cour
 
 Response `200`: `LabResponse[]`
 ```ts
-{ courseCode, courseId, section, year, semester, labNumber, startDateTime, endDateTime, problemGitRepo }
+{ courseCode, courseId, section, labNumber, startDateTime, endDateTime, problemGitRepo }
 ```
 
 ### `GET /api/labs/student/all`
@@ -257,7 +257,7 @@ so they can run off the server; `submissions2canvas` also settles a course fragm
 Earlier versions of this document described an unauthenticated `/api/courses` CRUD surface and warned that
 network exposure was all that protected it. That surface no longer exists, so that warning no longer
 applies. The `Course` model itself is unchanged (`backend/src/main/models/Course.kt`): `{ id, code, section,
-year, semester, startDate, endDate, language, studentGitRepo, problemGitRepo, students: string[], labs:
+startDate, endDate, language, studentGitRepo, problemGitRepo, students: string[], labs:
 ScheduledLab[] }`, where `ScheduledLab` is `{ id, labNumber, startDateTime, endDateTime, problems:
 Problem[] }` and `Problem` is `{ id, name, language }`.
 
@@ -351,9 +351,7 @@ Form parts:
 | Part | Type | Description |
 |---|---|---|
 | `file` | file | The problem ZIP. Must contain exactly one top-level directory (the problem name). |
-| `courseCode` | string | Course code, e.g. `CS-200` |
-| `year` | int | Course year |
-| `semester` | string | e.g. `Fall` |
+| `courseCode` | string | The course's unique code, e.g. `CS200-F26-S1` |
 
 Success `200`: `{ "success": true, "problemName": "<name>" }`
 
@@ -380,24 +378,23 @@ admin dashboard session `AdminController` uses, and not the CLI token the two en
 ### `GET /api/admin/canvas/courses`
 `CanvasSyncController`. The cs30 courses a query fits, as an array, so `submissions2canvas` can settle a
 fragment and then ask for its lab exactly. Query params, all optional: `code` (matched case-insensitively as
-a substring of the course code, an exact code winning outright), `year` (int, exact), `semester` (substring),
-`section` (int, exact), and `active=true` to keep only courses that have not ended — the same set the other
+a substring of the course code, an exact code winning outright) and `active=true` to keep only courses that have not ended — the same set the other
 commands suggest when a lookup misses. No params at all is every course the caller may see.
 
 Auth: the CLI token, as for `/lab` below. The search only ever covers what the token may read — every course
 for an `ADMIN` token, only the sections the TA is assigned to for a `TA` token — so a TA is never shown
 another course. `PROFESSOR` tokens are refused (`403`).
 
-Success `200`, sorted by code, year, semester, section:
+Success `200`, sorted by code:
 ```json
-[ { "code": "CS30", "year": 2026, "semester": "Spring", "section": 1 } ]
+[ { "code": "CS30-S26-S1", "section": 1 } ]
 ```
 An empty array when nothing fits. Whether none or several is a problem is the CLI's call, so this never
 `404`s; it is the CLI that lists the candidates or the active courses. Errors: `401`/`403` as above.
 
 ### `GET /api/admin/canvas/lab`
 `CanvasSyncController`. The lab as the CLI's `course2canvas` and `submissions2canvas` need it: window,
-problems, roster. Query params: `code`, `year` (int), `semester`, `section` (int), `lab` (int).
+problems, roster. Query params: `code` (the course's full code) and `lab` (int).
 
 Auth: the **CLI token** (`Authorization: Bearer <cli token>`, resolved by `CliTokenService`), not a browser
 session. An `ADMIN` token may read any course; a `TA` token only the section it is assigned to
@@ -418,7 +415,7 @@ Errors: `401 {"error": "Valid CLI token required"}`; `403 {"error": "..."}` as a
 
 ### `GET /api/admin/canvas/lab/submissions`
 `CanvasSyncController`. Every enrolled student's best submission for one problem of the lab, read from the
-student repo on the server. Query params: the five above plus `problem`. Same auth as `/lab`.
+student repo on the server. Query params: the two above plus `problem`. Same auth as `/lab`.
 
 Success `200`: an array with one entry per student that has a best submission (the others are simply absent):
 ```json

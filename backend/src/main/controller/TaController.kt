@@ -97,8 +97,6 @@ class TaController(
                 courseId = course.id,
                 courseCode = course.code,
                 section = course.section,
-                year = course.year,
-                semester = course.semester,
                 students = course.students.map { studentEmail ->
                     val activeSession = activeSessions[studentEmail]
                     val mostRecent = mostRecentSessions[studentEmail]
@@ -415,8 +413,9 @@ class TaController(
         val match = courses.find { it.id == courseId }
             ?: return ResponseEntity.status(HttpStatus.FORBIDDEN).build()
 
+        // The file covers every course stored in the repo; a TA sees only the ones they are assigned to.
         val allSections = courses
-            .filter { it.code == match.code && it.year == match.year && it.semester == match.semester }
+            .filter { it.studentGitRepo == match.studentGitRepo }
             .sortedBy { it.section }
 
         val yaml = courseYamlService.render(allSections)
@@ -452,9 +451,7 @@ class TaController(
 
         log.info("[ta-add-student] TA {} adding {} to course {}", taEmail, email, courseId)
         return try {
-            val message = courseService.addStudentToCourse(
-                course.code, course.year, course.semester, course.section, email
-            )
+            val message = courseService.addStudentToCourse(course.code, email)
             log.info("[ta-add-student] TA {} added {} to course {} — {}", taEmail, email, courseId, message)
             ResponseEntity.ok(mapOf("success" to true, "message" to message))
         } catch (e: Exception) {

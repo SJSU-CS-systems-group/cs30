@@ -95,15 +95,6 @@ class Doctor(
     @Option(names = ["--course-code"], description = ["With --labs: check ALL labs of this course section, not just the ones to come"])
     var courseCode: String = ""
 
-    @Option(names = ["--year"], description = ["With --course-code"])
-    var year: Int = 0
-
-    @Option(names = ["--semester"], description = ["With --course-code"])
-    var semester: String = ""
-
-    @Option(names = ["--section"], description = ["With --course-code"])
-    var section: Int = 0
-
     /**
      * The file this works on: whatever --config named, or the one the tool would read anyway.
      * Filled in by main(), which parses the global options before any command runs.
@@ -172,19 +163,19 @@ class Doctor(
 
         val wholeSection = courseCode.isNotBlank()
         val courses = if (wholeSection) {
-            listOfNotNull(repository.findByCodeAndYearAndSemesterAndSection(courseCode, year, semester, section))
+            listOfNotNull(repository.findByCode(courseCode))
         } else {
             repository.findAll()
         }
         if (wholeSection && courses.isEmpty()) {
-            println("No course $courseCode $semester $year section $section.")
+            println("No course $courseCode.")
             return false
         }
 
         val targets = labsToCheck(courses, LocalDateTime.now(ZoneOffset.UTC), allLabs = wholeSection)
         println()
         println(
-            if (wholeSection) "All labs for $courseCode $semester $year section $section (${targets.size})"
+            if (wholeSection) "All labs for $courseCode (${targets.size})"
             else "Labs that have not started yet (${targets.size})"
         )
         if (targets.isEmpty()) {
@@ -196,7 +187,7 @@ class Doctor(
             val (course, lab) = target
             println()
             println(
-                "  ${course.code} ${course.semester} ${course.year} section ${course.section} - " +
+                "  ${course.code} section ${course.section} - " +
                     "lab ${lab.labNumber}, opens ${LAB_OPENS.format(lab.startDateTime)} UTC"
             )
             val report = health.checkLab(course.id, lab.labNumber)

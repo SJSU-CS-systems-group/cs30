@@ -80,11 +80,17 @@ data class ScheduledLab(
 data class Course(
     @Id
     val id: String = randomUUID().toString(),
+    /**
+     * Unique across the server: the one identifier for this section of a course, with the term and
+     * section encoded in it (e.g. CS30-F26-S1). Every command and course.yml names a course by it.
+     */
+    @Column(unique = true, nullable = false)
     val code: String = "",
+    /**
+     * Names this course's folder (section_N) in the student repo, so it must be unique among the
+     * courses that share a studentGitRepo. Not an identifier: [code] is.
+     */
     val section: Int = 0,
-    @Column(name = "course_year")
-    val year: Int = LocalDateTime.now().year,
-    val semester: String = if (LocalDateTime.now().monthValue <= 6) "Spring" else "Fall",
     var startDate: LocalDateTime = LocalDateTime.now(),
     var endDate: LocalDateTime = LocalDateTime.now(),
     var language: String = "",
@@ -113,7 +119,7 @@ data class Course(
 
     override fun hashCode(): Int = id.hashCode()
 
-    override fun toString(): String = "Course(id='$id', name='$code', section=$section)"
+    override fun toString(): String = "Course(id='$id', code='$code', section=$section)"
 
     fun addLab(lab: ScheduledLab) {
         labs.add(lab)
