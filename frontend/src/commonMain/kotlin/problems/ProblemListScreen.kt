@@ -175,7 +175,7 @@ private fun ProblemRow(problem: LabProblemInfo, onOpen: () -> Unit) {
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 )
                 Text(
-                    text = "${problem.courseCode} - Section ${problem.section}, Lab ${problem.labNumber}",
+                    text = "Section ${problem.section}, Lab ${problem.labNumber}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
