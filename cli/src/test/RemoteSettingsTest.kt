@@ -1,15 +1,23 @@
 package cli
 
+import com.cs30.cli.AddCourse
 import com.cs30.cli.AddOverride
+import com.cs30.cli.AddStudent
+import com.cs30.cli.AddTA
+import com.cs30.cli.ChangeEndDate
 import com.cs30.cli.Course2Canvas
 import com.cs30.cli.ExportCourse
 import com.cs30.cli.FindCourse
 import com.cs30.cli.FindStudent
 import com.cs30.cli.GlobalOptions
+import com.cs30.cli.LONG_REQUEST_TIMEOUT_KEY
 import com.cs30.cli.ListOverrides
 import com.cs30.cli.REMOTE_COMMANDS
 import com.cs30.cli.RemoteSettings
+import com.cs30.cli.RemoveCourse
 import com.cs30.cli.RemoveOverride
+import com.cs30.cli.RemoveStudent
+import com.cs30.cli.RemoveTA
 import com.cs30.cli.Submissions2Canvas
 import com.cs30.cli.ValidateCourse
 import com.cs30.cli.readConfigFiles
@@ -23,6 +31,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.time.Duration
 
 /**
  * How the Canvas commands find their settings without the Spring application: the same places,
@@ -123,11 +132,12 @@ class RemoteSettingsTest {
     }
 
     @Test
-    fun `the Canvas, override and read-only course commands run remotely`() {
+    fun `the Canvas, override, course and roster commands run remotely`() {
         assertEquals(
             setOf(
                 "course2canvas", "submissions2canvas", "addoverride", "removeoverride", "listoverrides",
                 "findcourse", "findstudent", "exportcourse", "validatecourse",
+                "addcourse", "removecourse", "changeenddate", "addstudent", "removestudent", "addta", "setta", "removeta",
             ),
             REMOTE_COMMANDS,
         )
@@ -142,7 +152,26 @@ class RemoteSettingsTest {
         assertTrue(remoteCommand("findstudent", settings) is FindStudent)
         assertTrue(remoteCommand("exportcourse", settings) is ExportCourse)
         assertTrue(remoteCommand("validatecourse", settings) is ValidateCourse)
+        assertTrue(remoteCommand("addcourse", settings) is AddCourse)
+        assertTrue(remoteCommand("removecourse", settings) is RemoveCourse)
+        assertTrue(remoteCommand("changeenddate", settings) is ChangeEndDate)
+        assertTrue(remoteCommand("addstudent", settings) is AddStudent)
+        assertTrue(remoteCommand("removestudent", settings) is RemoveStudent)
+        assertTrue(remoteCommand("addta", settings) is AddTA)
+        assertTrue(remoteCommand("setta", settings) is AddTA)
+        assertTrue(remoteCommand("removeta", settings) is RemoveTA)
         // Everything else still needs the database, and so the Spring application, until #292 moves it.
-        assertThrows(IllegalArgumentException::class.java) { remoteCommand("addcourse", settings) }
+        assertThrows(IllegalArgumentException::class.java) { remoteCommand("addlab", settings) }
+    }
+
+    @Test
+    fun `the long request timeout comes from the config, and falls back to ten minutes`() {
+        fun timeout(value: String?) =
+            remoteSettings(GlobalOptions(), { null }, listOfNotNull(value?.let { LONG_REQUEST_TIMEOUT_KEY to it }).toMap())
+                .longRequestTimeout
+
+        assertEquals(Duration.ofSeconds(900), timeout("900"))
+        assertEquals(Duration.ofSeconds(600), timeout("soon"))
+        assertEquals(Duration.ofSeconds(600), timeout(null))
     }
 }

@@ -1,22 +1,34 @@
 import com.cs30.server.dto.AdminOutcome
+import com.cs30.server.dto.CourseInput
 import com.cs30.server.models.Course
 import com.cs30.server.models.Problem
 import com.cs30.server.models.ScheduledLab
 import com.cs30.server.repository.CourseRepository
+import com.cs30.server.service.AppTimeZoneService
 import com.cs30.server.service.CourseAdminService
+import com.cs30.server.service.CourseChange
 import com.cs30.server.service.CourseService
 import com.cs30.server.service.CourseYamlService
 import com.cs30.server.service.GitService
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.runs
+import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
-/** What each read-only admin operation answers, found or not. Who may ask is CourseAdminControllerTest's job. */
+/** What each admin operation answers, and that changes sharing a course.yml run one at a time. Who may ask is CourseAdminControllerTest's job. */
 class CourseAdminServiceTest {
 
     private lateinit var courseRepository: CourseRepository
@@ -31,7 +43,8 @@ class CourseAdminServiceTest {
         courseService = mockk { every { currentOrFutureCoursesSuffix() } returns "" }
         courseYamlService = mockk()
         gitService = mockk()
-        service = CourseAdminService(courseRepository, courseService, courseYamlService, gitService)
+        val zone = AppTimeZoneService("America/Los_Angeles")
+        service = CourseAdminService(courseRepository, courseService, courseYamlService, gitService, zone)
     }
 
     private fun course(code: String, section: Int = 1, vararg problems: String) = Course(
@@ -143,5 +156,134 @@ class CourseAdminServiceTest {
 
         assertEquals(AdminOutcome.REFUSED, result.outcome)
         assertEquals(listOf("CS30-F26-S1 does not have a problem git repository configured"), result.errors)
+    }
+
+    // ==================== changes ====================
+
+    private fun courseInput(problemGitRepo: String = "") = CourseInput(
+        startDate = LocalDate.of(2026, 9, 1),
+        endDate = LocalDate.of(2026, 12, 15),
+        studentGitRepo = "/repos/students",
+        problemGitRepo = problemGitRepo,
+    )
+
+    @Test
+    fun `each kind of course change maps to its outcome`() {
+        every { courseRepository.findByCode("CS30-F26-S1") } returns course("CS30-F26-S1")
+        every { courseService.addStudentToCourse("CS30-F26-S1", "new@sjsu.edu") } returns CourseChange.Changed("Added")
+        every { courseService.addStudentToCourse("CS30-F26-S1", "amy@sjsu.edu") } returns CourseChange.Unchanged("Already")
+        every { courseService.removeCourse("CS30-F26-S1") } returns CourseChange.Refused("Not ended")
+
+        val added = service.addStudent("CS30-F26-S1", "new@sjsu.edu")
+        val again = service.addStudent("CS30-F26-S1", "amy@sjsu.edu")
+        val refused = service.removeCourse("CS30-F26-S1")
+
+        assertEquals(AdminOutcome.DONE, added.outcome)
+        assertTrue(added.changed)
+        assertEquals(listOf("Added"), added.messages)
+        // Repeating a change is a success that changed nothing, so a re-run exits 0.
+        assertEquals(AdminOutcome.DONE, again.outcome)
+        assertFalse(again.changed)
+        assertTrue(again.errors.isEmpty())
+        assertEquals(AdminOutcome.REFUSED, refused.outcome)
+        assertEquals(listOf("Not ended"), refused.errors)
+    }
+
+    @Test
+    fun `a change to a course that does not exist is not found`() {
+        every { courseRepository.findByCode("CS99") } returns null
+        every { courseService.removeTA("CS99", "ta@sjsu.edu") } returns CourseChange.NotFound("Course not found: CS99")
+
+        val result = service.removeTa("CS99", "ta@sjsu.edu")
+
+        assertEquals(AdminOutcome.NOT_FOUND, result.outcome)
+        assertEquals(listOf("Course not found: CS99"), result.errors)
+    }
+
+    @Test
+    fun `changeEndDate takes a date where the course is taught to its start there, in UTC`() {
+        every { courseRepository.findByCode("CS30-F26-S1") } returns course("CS30-F26-S1")
+        every { courseService.changeEndDate(any(), any()) } returns CourseChange.Changed("Updated")
+
+        service.changeEndDate("CS30-F26-S1", LocalDate.of(2026, 12, 20))
+
+        // Midnight in Los Angeles in December is 08:00 UTC.
+        verify { courseService.changeEndDate("CS30-F26-S1", LocalDateTime.of(2026, 12, 20, 8, 0)) }
+    }
+
+    @Test
+    fun `applyCourseFile readies both repos and then applies the file`() {
+        val input = courseInput(problemGitRepo = "/repos/problems")
+        every { courseYamlService.parse("yaml") } returns input
+        every { gitService.initGitRepo(any()) } just runs
+        every { courseService.applyCourseFile(input) } returns CourseChange.Changed(listOf("Added course: CS30-F26-S1"))
+
+        val result = service.applyCourseFile("yaml")
+
+        assertEquals(AdminOutcome.DONE, result.outcome)
+        assertEquals(
+            listOf(
+                "Student repository ready: /repos/students",
+                "Problem repository ready: /repos/problems",
+                "Added course: CS30-F26-S1",
+            ),
+            result.messages,
+        )
+        verify { gitService.initGitRepo("/repos/students") }
+        verify { gitService.initGitRepo("/repos/problems") }
+    }
+
+    @Test
+    fun `a course file that does not parse is invalid and changes nothing`() {
+        every { courseYamlService.parse("bad") } throws IllegalArgumentException("this course file uses the old format")
+
+        val result = service.applyCourseFile("bad")
+
+        assertEquals(AdminOutcome.INVALID, result.outcome)
+        assertEquals(listOf("Error parsing the course file: this course file uses the old format"), result.errors)
+        verify(exactly = 0) { gitService.initGitRepo(any()) }
+        verify(exactly = 0) { courseService.applyCourseFile(any()) }
+    }
+
+    @Test
+    fun `a course file that does not check out is refused`() {
+        val input = courseInput()
+        every { courseYamlService.parse("yaml") } returns input
+        every { gitService.initGitRepo(any()) } just runs
+        every { courseService.applyCourseFile(input) } returns CourseChange.Refused(listOf("every section needs a code"))
+
+        val result = service.applyCourseFile("yaml")
+
+        assertEquals(AdminOutcome.REFUSED, result.outcome)
+        assertEquals(listOf("every section needs a code"), result.errors)
+    }
+
+    @Test
+    fun `changes to courses sharing a course yml run one at a time`() {
+        // Two sections of one course: same student repo, so the same course.yml.
+        every { courseRepository.findByCode("CS30-F26-S1") } returns course("CS30-F26-S1")
+        every { courseRepository.findByCode("CS30-F26-S2") } returns course("CS30-F26-S2", 2)
+        val running = AtomicInteger()
+        val mostAtOnce = AtomicInteger()
+        val start = CountDownLatch(1)
+        every { courseService.addStudentToCourse(any(), any()) } answers {
+            mostAtOnce.accumulateAndGet(running.incrementAndGet(), ::maxOf)
+            Thread.sleep(50)
+            running.decrementAndGet()
+            CourseChange.Changed("Added")
+        }
+
+        val pool = Executors.newFixedThreadPool(4)
+        repeat(4) { i ->
+            pool.submit {
+                start.await()
+                service.addStudent(if (i % 2 == 0) "CS30-F26-S1" else "CS30-F26-S2", "s$i@sjsu.edu")
+            }
+        }
+        start.countDown()
+        pool.shutdown()
+        assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS))
+
+        assertEquals(1, mostAtOnce.get())
     }
 }

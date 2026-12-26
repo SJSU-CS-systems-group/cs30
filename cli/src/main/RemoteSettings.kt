@@ -1,6 +1,7 @@
 package com.cs30.cli
 
 import java.io.File
+import java.time.Duration
 import java.util.concurrent.Callable
 
 /**
@@ -17,6 +18,14 @@ internal val REMOTE_COMMANDS: Set<String> = setOf(
     FindStudent.NAME,
     ExportCourse.NAME,
     ValidateCourse.NAME,
+    AddCourse.NAME,
+    RemoveCourse.NAME,
+    ChangeEndDate.NAME,
+    AddStudent.NAME,
+    RemoveStudent.NAME,
+    AddTA.NAME,
+    AddTA.OLD_NAME,
+    RemoveTA.NAME,
 )
 
 /** What the remote commands need, resolved from every place it can be configured. */
@@ -25,6 +34,8 @@ internal data class RemoteSettings(
     val token: String,
     val canvasUrl: String,
     val canvasToken: String,
+    /** How long to wait for the slow operations, such as a course import: `cs30.cli.long-request-timeout-seconds`. */
+    val longRequestTimeout: Duration = Cs30ApiClient.DEFAULT_LONG_REQUEST_TIMEOUT,
 )
 
 /**
@@ -49,8 +60,13 @@ internal fun remoteSettings(
         token = setting(global.token, "CS30_ADMIN_TOKEN", "cs30.cli.token"),
         canvasUrl = setting(null, "CANVAS_URL", "canvas.url"),
         canvasToken = setting(null, "CANVAS_TOKEN", "canvas.token"),
+        longRequestTimeout = setting(null, "CS30_CLI_LONG_REQUEST_TIMEOUT_SECONDS", LONG_REQUEST_TIMEOUT_KEY)
+            .toLongOrNull()?.takeIf { it > 0 }?.let(Duration::ofSeconds)
+            ?: Cs30ApiClient.DEFAULT_LONG_REQUEST_TIMEOUT,
     )
 }
+
+internal const val LONG_REQUEST_TIMEOUT_KEY = "cs30.cli.long-request-timeout-seconds"
 
 private val PLACEHOLDER = Regex("""\$\{([^}:]+)(?::([^}]*))?}""")
 
@@ -84,7 +100,7 @@ private const val BUNDLED_PROPERTIES = "application.properties"
  * their configuration when first used, not here, so --help works with nothing configured.
  */
 internal fun remoteCommand(name: String, settings: RemoteSettings): Callable<Int> {
-    val cs30 = Cs30ApiClient(settings.serverUrl, settings.token)
+    val cs30 = Cs30ApiClient(settings.serverUrl, settings.token, settings.longRequestTimeout)
     val canvas = CanvasClient(settings.canvasUrl, settings.canvasToken)
     return when (name) {
         Course2Canvas.NAME -> Course2Canvas(cs30, canvas)
@@ -96,6 +112,13 @@ internal fun remoteCommand(name: String, settings: RemoteSettings): Callable<Int
         FindStudent.NAME -> FindStudent(cs30)
         ExportCourse.NAME -> ExportCourse(cs30)
         ValidateCourse.NAME -> ValidateCourse(cs30)
+        AddCourse.NAME -> AddCourse(cs30)
+        RemoveCourse.NAME -> RemoveCourse(cs30)
+        ChangeEndDate.NAME -> ChangeEndDate(cs30)
+        AddStudent.NAME -> AddStudent(cs30)
+        RemoveStudent.NAME -> RemoveStudent(cs30)
+        AddTA.NAME, AddTA.OLD_NAME -> AddTA(cs30)
+        RemoveTA.NAME -> RemoveTA(cs30)
         else -> throw IllegalArgumentException("'$name' does not run remotely")
     }
 }

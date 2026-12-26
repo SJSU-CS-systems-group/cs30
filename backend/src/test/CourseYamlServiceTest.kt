@@ -162,7 +162,7 @@ class CourseYamlServiceTest {
         val sections = listOf(course(1), course(2))
         val file = java.io.File(dir, "course.yml").apply { writeText(service.render(sections)) }
 
-        assertEquals(service.toInput(sections), service.parse(file))
+        assertEquals(service.toInput(sections), service.parse(file.readText()))
     }
 
     @Test
@@ -181,7 +181,7 @@ class CourseYamlServiceTest {
             )
         }
 
-        val error = org.junit.jupiter.api.assertThrows<IllegalArgumentException> { service.parse(file) }
+        val error = org.junit.jupiter.api.assertThrows<IllegalArgumentException> { service.parse(file.readText()) }
 
         assertTrue(error.message!!.contains("old format (code, year, semester at the top)"), error.message)
         assertTrue(error.message!!.contains("- code: CS30-F26-S1"), error.message)

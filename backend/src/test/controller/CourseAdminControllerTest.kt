@@ -22,11 +22,17 @@ import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.test.context.ContextConfiguration
 import org.springframework.test.web.servlet.MockMvc
+import org.springframework.http.MediaType
+import org.springframework.test.web.servlet.delete
 import org.springframework.test.web.servlet.get
+import org.springframework.test.web.servlet.patch
+import org.springframework.test.web.servlet.post
+import org.springframework.test.web.servlet.put
+import java.time.LocalDate
 
 /**
- * The read-only admin endpoints the CLI calls: who gets in (the admin anywhere, a TA only on their
- * own course), how a miss is reported, and the result shape the CLI parses.
+ * The admin endpoints the CLI calls: who gets in (the admin anywhere; a TA only to read their own
+ * course), how a miss or a refusal is reported, and the result shape the CLI parses.
  */
 @WebMvcTest
 @ContextConfiguration(classes = [CourseAdminController::class, CliTokenAuthorizer::class, CourseAdminControllerTest.Mocks::class])
@@ -186,6 +192,119 @@ class CourseAdminControllerTest {
 
         mvc.get("/api/admin/courses/CS30-F26-S1/validation") { header("Authorization", "Bearer admin") }.andExpect {
             status { isConflict() }
+        }
+    }
+
+    // ==================== changes ====================
+
+    @Test
+    fun `only the admin token changes courses, students and TAs`() {
+        val changes = listOf(
+            mvc.put("/api/admin/courses") { contentType = MediaType("application", "yaml"); content = "sections: []" },
+            mvc.delete("/api/admin/courses/CS30-F26-S1"),
+            mvc.patch("/api/admin/courses/CS30-F26-S1/end-date?endDate=2026-12-20"),
+            mvc.post("/api/admin/courses/CS30-F26-S1/students?email=amy@sjsu.edu"),
+            mvc.delete("/api/admin/courses/CS30-F26-S1/students?email=amy@sjsu.edu"),
+            mvc.post("/api/admin/courses/CS30-F26-S1/tas?email=ta2@sjsu.edu"),
+            mvc.delete("/api/admin/courses/CS30-F26-S1/tas?email=ta2@sjsu.edu"),
+        )
+        // These requests were built without a token: each is 401.
+        changes.forEach { it.andExpect { status { isUnauthorized() } } }
+
+        // Even the course's own TA is refused.
+        mvc.post("/api/admin/courses/CS30-F26-S1/students?email=amy@sjsu.edu") { header("Authorization", "Bearer ta") }
+            .andExpect {
+                status { isForbidden() }
+                jsonPath("$.error") { value("Only the admin token can do this") }
+            }
+        mvc.put("/api/admin/courses") {
+            header("Authorization", "Bearer ta")
+            contentType = MediaType("application", "yaml")
+            content = "sections: []"
+        }.andExpect { status { isForbidden() } }
+        verify(exactly = 0) { courseAdminService.addStudent(any(), any()) }
+        verify(exactly = 0) { courseAdminService.applyCourseFile(any()) }
+    }
+
+    @Test
+    fun `the admin adds a student, and adding them again is 200 with nothing changed`() {
+        every { courseAdminService.addStudent("CS30-F26-S1", "amy@sjsu.edu") } returnsMany listOf(
+            AdminOperationResult(messages = listOf("Added student amy@sjsu.edu to course CS30-F26-S1"), changed = true),
+            AdminOperationResult(messages = listOf("Student amy@sjsu.edu is already enrolled in CS30-F26-S1")),
+        )
+
+        mvc.post("/api/admin/courses/CS30-F26-S1/students?email=amy@sjsu.edu") { header("Authorization", "Bearer admin") }
+            .andExpect {
+                status { isOk() }
+                jsonPath("$.changed") { value(true) }
+            }
+        mvc.post("/api/admin/courses/CS30-F26-S1/students?email=amy@sjsu.edu") { header("Authorization", "Bearer admin") }
+            .andExpect {
+                status { isOk() }
+                jsonPath("$.changed") { value(false) }
+                jsonPath("$.messages[0]") { value("Student amy@sjsu.edu is already enrolled in CS30-F26-S1") }
+            }
+    }
+
+    @Test
+    fun `the course file is passed on as sent`() {
+        val yaml = "startDate: 2026-09-01\nsections:\n  - code: CS30-F26-S1\n    number: 1\n"
+        every { courseAdminService.applyCourseFile(yaml) } returns
+            AdminOperationResult(messages = listOf("Added course: CS30-F26-S1 (Section 1)"), changed = true)
+
+        mvc.put("/api/admin/courses") {
+            header("Authorization", "Bearer admin")
+            contentType = MediaType("application", "yaml")
+            content = yaml
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.messages[0]") { value("Added course: CS30-F26-S1 (Section 1)") }
+        }
+    }
+
+    @Test
+    fun `an empty course file, a bad date or an unparseable file is 400`() {
+        every { courseAdminService.applyCourseFile("not: [yaml") } returns AdminOperationResult.invalid("Error parsing the course file: x")
+
+        mvc.put("/api/admin/courses") {
+            header("Authorization", "Bearer admin")
+            contentType = MediaType("application", "yaml")
+        }.andExpect {
+            status { isBadRequest() }
+            jsonPath("$.error") { value("The course file is empty") }
+        }
+        mvc.put("/api/admin/courses") {
+            header("Authorization", "Bearer admin")
+            contentType = MediaType("application", "yaml")
+            content = "not: [yaml"
+        }.andExpect { status { isBadRequest() } }
+        mvc.patch("/api/admin/courses/CS30-F26-S1/end-date?endDate=12/20/2026") { header("Authorization", "Bearer admin") }
+            .andExpect {
+                status { isBadRequest() }
+                jsonPath("$.error") { value("Invalid date: 12/20/2026 (expected yyyy-MM-dd)") }
+            }
+        verify(exactly = 0) { courseAdminService.changeEndDate(any(), any()) }
+    }
+
+    @Test
+    fun `the end date reaches the service as a date`() {
+        every { courseAdminService.changeEndDate("CS30-F26-S1", LocalDate.of(2026, 12, 20)) } returns
+            AdminOperationResult(messages = listOf("Updated end date for CS30-F26-S1 to 2026-12-20"), changed = true)
+
+        mvc.patch("/api/admin/courses/CS30-F26-S1/end-date?endDate=2026-12-20") { header("Authorization", "Bearer admin") }
+            .andExpect { status { isOk() } }
+    }
+
+    @Test
+    fun `removing a course that has not ended is 409`() {
+        every { courseAdminService.removeCourse("CS30-F26-S1") } returns AdminOperationResult(
+            errors = listOf("Cannot delete course CS30-F26-S1 because it has not ended yet"),
+            outcome = AdminOutcome.REFUSED,
+        )
+
+        mvc.delete("/api/admin/courses/CS30-F26-S1") { header("Authorization", "Bearer admin") }.andExpect {
+            status { isConflict() }
+            jsonPath("$.error") { value("Cannot delete course CS30-F26-S1 because it has not ended yet") }
         }
     }
 }

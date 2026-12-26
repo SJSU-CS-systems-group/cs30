@@ -16,7 +16,9 @@ import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.time.Duration
+import java.time.LocalDate
 import java.util.UUID
 
 /** Raised for any problem talking to the cs30 server, with a message fit to print as it is. */
@@ -36,6 +38,8 @@ class Cs30ApiException(message: String) : RuntimeException(message)
 class Cs30ApiClient(
     private val baseUrl: String,
     private val token: String,
+    /** For the operations that can take minutes on the server, such as importing a whole course. */
+    private val longRequestTimeout: Duration = DEFAULT_LONG_REQUEST_TIMEOUT,
 ) {
     val requestId: String = UUID.randomUUID().toString()
 
@@ -49,8 +53,9 @@ class Cs30ApiClient(
         .followRedirects(HttpClient.Redirect.NORMAL)
         .build()
 
-    private companion object {
+    internal companion object {
         val REQUEST_TIMEOUT: Duration = Duration.ofSeconds(60)
+        val DEFAULT_LONG_REQUEST_TIMEOUT: Duration = Duration.ofSeconds(600)
         const val OVERRIDES_PATH = "/api/admin/canvas/overrides"
     }
 
@@ -114,7 +119,7 @@ class Cs30ApiClient(
 
     /** The course's settings, TAs, labs and roster. */
     fun findCourse(code: String): AdminOperationResult =
-        sendForResult("GET", "/api/admin/courses/${segment(code)}", emptyList(), "read course $code")
+        sendForResult("GET", coursePath(code), emptyList(), "read course $code")
 
     /** The courses a student is enrolled in (for a TA token, only the TA's own courses). */
     fun findStudent(email: String): AdminOperationResult =
@@ -123,11 +128,38 @@ class Cs30ApiClient(
     /** The course.yml covering the course, as the server's course.yml sync writes it. */
     fun exportCourse(code: String): String =
         // JSON too: a refusal or a miss comes back as a JSON error, which a YAML-only Accept would turn into a 406.
-        send("GET", "/api/admin/courses/${segment(code)}/export", emptyList(), "export course $code", accept = "text/yaml, application/json")
+        send("GET", coursePath(code) + "/export", emptyList(), "export course $code", accept = "text/yaml, application/json")
 
     /** Whether every problem the course uses is in its problem pool. */
     fun validateCourse(code: String): AdminOperationResult =
-        sendForResult("GET", "/api/admin/courses/${segment(code)}/validation", emptyList(), "validate course $code")
+        sendForResult("GET", coursePath(code) + "/validation", emptyList(), "validate course $code")
+
+    /** Creates or updates every course in a course.yml. The server parses it, so its errors come back verbatim. */
+    fun applyCourseFile(yaml: String): AdminOperationResult =
+        sendForResult(
+            "PUT", "/api/admin/courses", emptyList(), "apply the course file",
+            body = yaml, contentType = "application/yaml", timeout = longRequestTimeout,
+        )
+
+    fun removeCourse(code: String): AdminOperationResult =
+        sendForResult("DELETE", coursePath(code), emptyList(), "remove course $code")
+
+    fun changeEndDate(code: String, endDate: LocalDate): AdminOperationResult =
+        sendForResult("PATCH", coursePath(code) + "/end-date", listOf("endDate" to endDate.toString()), "change the end date of $code")
+
+    fun addStudent(code: String, email: String): AdminOperationResult =
+        sendForResult("POST", coursePath(code) + "/students", listOf("email" to email), "add student $email to $code")
+
+    fun removeStudent(code: String, email: String): AdminOperationResult =
+        sendForResult("DELETE", coursePath(code) + "/students", listOf("email" to email), "remove student $email from $code")
+
+    fun addTa(code: String, email: String): AdminOperationResult =
+        sendForResult("POST", coursePath(code) + "/tas", listOf("email" to email), "add TA $email to $code")
+
+    fun removeTa(code: String, email: String): AdminOperationResult =
+        sendForResult("DELETE", coursePath(code) + "/tas", listOf("email" to email), "remove TA $email from $code")
+
+    private fun coursePath(code: String) = "/api/admin/courses/${segment(code)}"
 
     /** The `message` field of a success body. Not JSON at all throws, like every other response. */
     private fun serverMessage(body: String): String =
@@ -164,12 +196,15 @@ class Cs30ApiClient(
         path: String,
         query: List<Pair<String, String>>,
         describe: String,
+        body: String? = null,
+        contentType: String? = null,
+        timeout: Duration = REQUEST_TIMEOUT,
     ): AdminOperationResult {
-        val (status, body) = exchange(method, path, query, describe, accept = "application/json")
-        if (status in 200..299 || (status in 400..499 && status != 401 && status != 403 && isResult(body))) {
-            return mapper.readValue(body)
+        val (status, answer) = exchange(method, path, query, describe, "application/json", body, contentType, timeout)
+        if (status in 200..299 || (status in 400..499 && status != 401 && status != 403 && isResult(answer))) {
+            return mapper.readValue(answer)
         }
-        throw failure(status, body, describe)
+        throw failure(status, answer, describe)
     }
 
     /** Whether [body] is an AdminOperationResult rather than a bare `{"error": …}` or HTML. */
@@ -204,6 +239,9 @@ class Cs30ApiClient(
         query: List<Pair<String, String>>,
         describe: String,
         accept: String,
+        body: String? = null,
+        contentType: String? = null,
+        timeout: Duration = REQUEST_TIMEOUT,
     ): Pair<Int, String> {
         requireConfig()
         val url = baseUrl.trimEnd('/') + path +
@@ -213,12 +251,19 @@ class Cs30ApiClient(
             .header("Authorization", "Bearer $token")
             .header("Accept", accept)
             .header("X-Request-Id", requestId)
-            .timeout(REQUEST_TIMEOUT)
-            .method(method, HttpRequest.BodyPublishers.noBody())
+            .apply { contentType?.let { header("Content-Type", it) } }
+            .timeout(timeout)
+            .method(method, body?.let { HttpRequest.BodyPublishers.ofString(it) } ?: HttpRequest.BodyPublishers.noBody())
             .build()
 
         val response = try {
             http.send(request, HttpResponse.BodyHandlers.ofString())
+        } catch (e: HttpTimeoutException) {
+            // The server may well have finished the work after the client stopped waiting.
+            throw Cs30ApiException(
+                "$describe timed out after ${timeout.seconds}s; the server may still be finishing it, " +
+                    "and it is safe to re-run (request $requestId in the server log)"
+            )
         } catch (e: IOException) {
             // A refused connection comes as a ConnectException with no message at all.
             val reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName

@@ -48,8 +48,8 @@ open class CourseYamlService(
      * code (top-level code/year/semester) is refused with what to change, rather than with
      * Jackson's "unrecognized field".
      */
-    fun parse(file: java.io.File): CourseInput {
-        val tree = mapper.readTree(file)
+    fun parse(yaml: String): CourseInput {
+        val tree = mapper.readTree(yaml)
         val legacy = LEGACY_KEYS.filter { tree?.has(it) == true }
         require(legacy.isEmpty()) {
             "this course file uses the old format (${legacy.joinToString(", ")} at the top). Remove " +

@@ -4,6 +4,7 @@ import com.cs30.server.dto.*
 import com.cs30.server.repository.LoginSessionRepository
 import com.cs30.server.service.ApiTokenStore
 import com.cs30.server.service.AppTimeZoneService
+import com.cs30.server.service.CourseChange
 import com.cs30.server.service.CourseService
 import com.cs30.server.service.CourseYamlService
 import com.cs30.server.service.CourseYamlSyncSettings
@@ -451,9 +452,16 @@ class TaController(
 
         log.info("[ta-add-student] TA {} adding {} to course {}", taEmail, email, courseId)
         return try {
-            val message = courseService.addStudentToCourse(course.code, email)
+            val change = courseService.addStudentToCourse(course.code, email)
+            val message = change.lines.joinToString("\n")
             log.info("[ta-add-student] TA {} added {} to course {} — {}", taEmail, email, courseId, message)
-            ResponseEntity.ok(mapOf("success" to true, "message" to message))
+            when (change) {
+                // Already enrolled is still a success: the student is in the course, as asked.
+                is CourseChange.Changed, is CourseChange.Unchanged ->
+                    ResponseEntity.ok(mapOf("success" to true, "message" to message))
+                is CourseChange.NotFound -> ResponseEntity.status(HttpStatus.NOT_FOUND).body(mapOf("error" to message))
+                is CourseChange.Refused -> ResponseEntity.status(HttpStatus.CONFLICT).body(mapOf("error" to message))
+            }
         } catch (e: Exception) {
             log.error("[ta-add-student] TA {} failed to add {} to course {}", taEmail, email, courseId, e)
             ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)

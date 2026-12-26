@@ -7,6 +7,7 @@ import com.cs30.server.models.ScheduledLab
 import com.cs30.server.repository.CourseRepository
 import com.cs30.server.repository.LoginSessionRepository
 import com.cs30.server.service.AppTimeZoneService
+import com.cs30.server.service.CourseChange
 import com.cs30.server.service.CourseService
 import com.cs30.server.service.CourseYamlSyncService
 import com.cs30.server.service.CourseYamlTarget
@@ -91,7 +92,7 @@ class CourseServiceTest {
         val result = courseService.addStudentToCourse("CS-101", "newstudent@test.edu")
 
         // Then
-        Assertions.assertEquals("Added student newstudent@test.edu to course CS-101", result)
+        Assertions.assertEquals(CourseChange.Changed("Added student newstudent@test.edu to course CS-101"), result)
         Assertions.assertTrue(course.students.contains("newstudent@test.edu"))
     }
 
@@ -104,7 +105,7 @@ class CourseServiceTest {
         val result = courseService.addStudentToCourse("CS-999", "student@test.edu")
 
         // Then
-        Assertions.assertEquals("Course not found: CS-999", result)
+        Assertions.assertEquals(CourseChange.NotFound("Course not found: CS-999"), result)
     }
 
     @Test
@@ -121,7 +122,7 @@ class CourseServiceTest {
         val result = courseService.addStudentToCourse("CS-101", "existing@test.edu")
 
         // Then
-        Assertions.assertEquals("Student existing@test.edu is already enrolled in CS-101", result)
+        Assertions.assertEquals(CourseChange.Unchanged("Student existing@test.edu is already enrolled in CS-101"), result)
     }
 
     @Test
@@ -139,7 +140,7 @@ class CourseServiceTest {
         val result = courseService.removeStudentFromCourse("CS-101", "student@test.edu")
 
         // Then
-        Assertions.assertEquals("Removed student student@test.edu from course CS-101", result)
+        Assertions.assertEquals(CourseChange.Changed("Removed student student@test.edu from course CS-101"), result)
         Assertions.assertFalse(course.students.contains("student@test.edu"))
     }
 
@@ -156,7 +157,7 @@ class CourseServiceTest {
         val result = courseService.removeStudentFromCourse("CS-101", "notexist@test.edu")
 
         // Then
-        Assertions.assertEquals("Student notexist@test.edu is not enrolled in CS-101", result)
+        Assertions.assertEquals(CourseChange.Unchanged("Student notexist@test.edu is not enrolled in CS-101"), result)
     }
 
     @Test
@@ -175,7 +176,7 @@ class CourseServiceTest {
         val result = courseService.removeCourse("CS-101")
 
         // Then
-        Assertions.assertTrue(result.startsWith("Deleted"), result)
+        Assertions.assertEquals(CourseChange.Changed("Deleted course CS-101"), result)
         verify { courseRepository.delete(course) }
         verify { loginSessionRepository.deleteByCourseId(course.id) }
     }
@@ -194,7 +195,7 @@ class CourseServiceTest {
         val result = courseService.removeCourse("CS-101")
 
         // Then
-        Assertions.assertTrue(result.contains("Cannot delete"), result)
+        Assertions.assertEquals(CourseChange.Refused("Cannot delete course CS-101 because it has not ended yet"), result)
         verify(exactly = 0) { courseRepository.delete(any()) }
     }
 
@@ -215,7 +216,7 @@ class CourseServiceTest {
 
         val result = courseService.removeCourse("CS-101")
 
-        Assertions.assertTrue(result.startsWith("Deleted"), result)
+        Assertions.assertEquals(CourseChange.Changed("Deleted course CS-101"), result)
         verify { loginSessionRepository.deleteByCourseId(course.id) }
     }
 
@@ -236,7 +237,7 @@ class CourseServiceTest {
 
         val result = courseService.addTA("CS-101", "second@test.edu")
 
-        Assertions.assertTrue(result.startsWith("Added"), result)
+        Assertions.assertEquals(CourseChange.Changed("Added TA second@test.edu to course CS-101"), result)
         Assertions.assertEquals(setOf("first@test.edu", "second@test.edu"), course.taEmails)
     }
 
@@ -246,7 +247,7 @@ class CourseServiceTest {
 
         val result = courseService.addTA("CS-101", "first@test.edu")
 
-        Assertions.assertTrue(result.contains("already assigned"), result)
+        Assertions.assertEquals(CourseChange.Unchanged("TA first@test.edu is already assigned to CS-101"), result)
         Assertions.assertEquals(1, course.taEmails.size)
     }
 
@@ -256,7 +257,7 @@ class CourseServiceTest {
 
         val result = courseService.removeTA("CS-101", "first@test.edu")
 
-        Assertions.assertTrue(result.startsWith("Removed"), result)
+        Assertions.assertEquals(CourseChange.Changed("Removed TA first@test.edu from course CS-101"), result)
         Assertions.assertEquals(setOf("second@test.edu"), course.taEmails)
     }
 
@@ -275,7 +276,7 @@ class CourseServiceTest {
 
         val result = courseService.removeTA("CS-101", "nobody@test.edu")
 
-        Assertions.assertTrue(result.contains("not assigned"), result)
+        Assertions.assertEquals(CourseChange.Unchanged("TA nobody@test.edu is not assigned to CS-101"), result)
         Assertions.assertEquals(1, course.taEmails.size)
     }
 
@@ -330,7 +331,8 @@ class CourseServiceTest {
 
         val result = courseService.changeEndDate("CS-101", LocalDateTime.of(2024, 12, 20, 0, 0))
 
-        Assertions.assertTrue(result.startsWith("Updated end date for CS-101"), result)
+        Assertions.assertTrue(result is CourseChange.Changed, result.toString())
+        Assertions.assertTrue(result.lines.single().startsWith("Updated end date for CS-101"), result.toString())
         Assertions.assertEquals(LocalDateTime.of(2024, 12, 20, 0, 0), course.endDate)
         verify(exactly = 1) { courseYamlSync.requestSync(course) }
     }
@@ -341,7 +343,19 @@ class CourseServiceTest {
 
         val result = courseService.changeEndDate("CS-999", LocalDateTime.of(2024, 12, 20, 0, 0))
 
-        Assertions.assertTrue(result.startsWith("ERROR: Course not found: CS-999"), result)
+        Assertions.assertEquals(CourseChange.NotFound("Course not found: CS-999"), result)
+    }
+
+    @Test
+    fun `changeEndDate to the date it already has changes nothing`() {
+        val course = pastCourse()
+        every { courseRepository.findByCode("CS-101") } returns course
+
+        val result = courseService.changeEndDate("CS-101", course.endDate)
+
+        Assertions.assertTrue(result is CourseChange.Unchanged, result.toString())
+        verify(exactly = 0) { courseRepository.save(any()) }
+        verify(exactly = 0) { courseYamlSync.requestSync(any<Course>()) }
     }
 
     @Test
@@ -364,8 +378,9 @@ class CourseServiceTest {
             )
         )
 
-        Assertions.assertTrue(results[0].startsWith("Added course"))
-        Assertions.assertTrue(results[1].startsWith("Updated course"))
+        Assertions.assertTrue(results is CourseChange.Changed, results.toString())
+        Assertions.assertTrue(results.lines[0].startsWith("Added course"))
+        Assertions.assertTrue(results.lines[1].startsWith("Updated course"))
     }
 
     @Test
@@ -419,12 +434,12 @@ class CourseServiceTest {
 
         Assertions.assertEquals(
             listOf("  Removed student dropped@test.edu", "  Removed TA ta.dropped@test.edu"),
-            results.filter { it.contains("Removed") }
+            results.lines.filter { it.contains("Removed") }
         )
 
         // Re-importing the same roster removes nobody.
         val again = courseService.applyCourseFile(file(listOf("kept@test.edu"), listOf("TA.KEPT@test.edu")))
-        Assertions.assertTrue(again.none { it.contains("Removed") }, again.toString())
+        Assertions.assertTrue(again.lines.none { it.contains("Removed") }, again.toString())
     }
 
     // ==================== course.yml checks ====================
@@ -449,7 +464,7 @@ class CourseServiceTest {
             )
         )
 
-        Assertions.assertTrue(results.none { it.startsWith("ERROR") }, results.toString())
+        Assertions.assertTrue(results is CourseChange.Changed, results.toString())
         Assertions.assertEquals(
             listOf("CS30-F26-S1" to 1, "CS30-F26-S2" to 2),
             saved.map { it.code to it.section }
@@ -467,7 +482,7 @@ class CourseServiceTest {
             )
         )
 
-        Assertions.assertEquals(listOf("ERROR: code CS30-F26-S1 is listed more than once"), results)
+        Assertions.assertEquals(CourseChange.Refused("code CS30-F26-S1 is listed more than once"), results)
         verify(exactly = 0) { courseRepository.save(any()) }
     }
 
@@ -476,7 +491,7 @@ class CourseServiceTest {
         every { courseRepository.findByCode(any()) } returns null
         val results = courseService.applyCourseFile(courseFile(SectionInput(code = " ", number = 1)))
 
-        Assertions.assertEquals(listOf("ERROR: every section needs a code"), results)
+        Assertions.assertEquals(CourseChange.Refused("every section needs a code"), results)
         verify(exactly = 0) { courseRepository.save(any()) }
     }
 
@@ -489,7 +504,7 @@ class CourseServiceTest {
         val results = courseService.applyCourseFile(courseFile(SectionInput(code = "CS30-F26-S9", number = 1)))
 
         Assertions.assertEquals(
-            listOf("ERROR: section number 1 of CS30-F26-S9 is already used by CS30-F26-S1 in /repos/students"),
+            CourseChange.Refused("section number 1 of CS30-F26-S9 is already used by CS30-F26-S1 in /repos/students"),
             results
         )
         verify(exactly = 0) { courseRepository.save(any()) }
@@ -501,7 +516,8 @@ class CourseServiceTest {
 
         val results = courseService.applyCourseFile(courseFile(SectionInput(code = "CS30-F26-S1", number = 2)))
 
-        Assertions.assertTrue(results.single().startsWith("ERROR: CS30-F26-S1 is section 1"), results.toString())
+        Assertions.assertTrue(results is CourseChange.Refused, results.toString())
+        Assertions.assertTrue(results.lines.single().startsWith("CS30-F26-S1 is section 1"), results.toString())
         verify(exactly = 0) { courseRepository.save(any()) }
     }
 

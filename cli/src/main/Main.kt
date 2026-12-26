@@ -6,7 +6,6 @@ import com.fasterxml.jackson.core.JacksonException
 import java.time.LocalDateTime
 import com.fasterxml.jackson.annotation.JsonFormat
 import com.cs30.server.dto.ProblemInput
-import com.cs30.server.models.CliTokenRole
 import com.cs30.server.service.CliTokenService
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.Banner
@@ -65,16 +64,10 @@ class CliApplication(
                 return
             }
 
-            val resolved = cliTokenService.resolveToken(token)
-            if (resolved == null) {
+            // The commands that add or remove courses, students or TAs go through the server, which
+            // checks the token's role itself (CliTokenAuthorizer); these just need a valid token.
+            if (cliTokenService.resolveToken(token) == null) {
                 System.err.println("ERROR: A valid CLI token is required. Pass --token or set CS30_ADMIN_TOKEN.")
-                exitCode = 1
-                return
-            }
-            // Admins can run anything; every other role (TA today) is blocked from roster/course
-            // administration commands - the ones that add/remove courses, students, or TAs.
-            if (resolved.role != CliTokenRole.ADMIN && commandName in ADMIN_ONLY_COMMANDS) {
-                System.err.println("ERROR: '$commandName' requires an admin token.")
                 exitCode = 1
                 return
             }
@@ -87,12 +80,6 @@ class CliApplication(
 
     companion object {
         private val NO_AUTH_ARGS = setOf("-h", "--help", "-V", "--version")
-        private val ADMIN_ONLY_COMMANDS = setOf(
-            "addcourse", "addstudent", "removecourse", "removestudent", "changeenddate",
-            // Both the command and its old alias: this gate matches the name as typed, so leaving
-            // one out would let a TA token assign TAs.
-            "addta", "setta", "removeta",
-        )
     }
 }
 

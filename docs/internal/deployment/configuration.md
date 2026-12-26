@@ -57,6 +57,7 @@ The two secrets are `PROD_DB_PASSWORD` and `PROD_GOOGLE_CLIENT_SECRET` (GitHub â
 | `spring.servlet.multipart.max-request-size` | `500MB` | Max total multipart request size |
 | `cs30.backend.url` | `https://sjsu.cs30.app` | Base URL the frontend calls, and the server the CLI's remote commands (`addproblem`, `course2canvas`, `submissions2canvas`) call; on a machine that only runs commands, set it in `cs30.properties` |
 | `cs30.cli.token` | (empty) | The CLI token, for a machine running commands against the server; usually given as `CS30_ADMIN_TOKEN` or `--token` rather than written down |
+| `cs30.cli.long-request-timeout-seconds` | `600` | How long the CLI waits for the server on the slow operations (`addcourse`); every other request waits 60 seconds. Also `CS30_CLI_LONG_REQUEST_TIMEOUT_SECONDS` |
 | `cs30.allowed-ips` | (empty) | CIDR allowlist; empty = allow all |
 | `cs30.allowed-ips.exempt-paths` | `/api/ta/,/api/admin/` | API paths the IP allowlist skips. Non-`/api/` paths (static assets, SPA routes, OAuth) are never IP-checked â€” they carry no student data. Entries ending in `/` are prefix-matched; others require exact or whole-segment match. |
 | `cs30.kiosk-secret` | (empty) | Lab kiosk shared secret; empty = gate off. Set via `CS30_KIOSK_SECRET` |

@@ -14,8 +14,10 @@ java -jar cs30-1.0-SNAPSHOT.jar <command> [options]
 
 - Every command has `--help` and `-h`.
 - Any command that touches the database also accepts `--db-url`, `--db-user`, `--db-pass`. Leave them off when you run on the server; add them otherwise. See [getting started]({% link external/getting-started.md %}).
-- Some commands never touch the database: they go through the server over HTTPS, so they take `--server <url>` and `--token <cli token>` instead - or `CS30_BACKEND_URL` / `CS30_ADMIN_TOKEN` in the environment, or `cs30.backend.url` / `cs30.cli.token` in `cs30.properties` (`cs30 doctor` asks for both). They run from any machine that can reach the server. These are the Canvas and override commands (see [Canvas](#canvas)) and `findcourse`, `findstudent`, `exportcourse` and `validatecourse`; the rest move to the server in later releases (issue #292).
-- Through the server, the admin token can do anything; a TA token reaches only the courses that TA is assigned to, and is refused for any other course, including one that does not exist.
+- Some commands never touch the database: they go through the server over HTTPS, so they take `--server <url>` and `--token <cli token>` instead - or `CS30_BACKEND_URL` / `CS30_ADMIN_TOKEN` in the environment, or `cs30.backend.url` / `cs30.cli.token` in `cs30.properties` (`cs30 doctor` asks for both). They run from any machine that can reach the server. These are the Canvas and override commands (see [Canvas](#canvas)), every course, student and TA command (`addcourse`, `changeenddate`, `removecourse`, `findcourse`, `addstudent`, `removestudent`, `findstudent`, `exportcourse`, `addta`, `removeta`) and `validatecourse`; the lab and problem commands move to the server in a later release (issue #292).
+- Through the server, the admin token can do anything; a TA token can read only the courses that TA is assigned to, and is refused for any other course, including one that does not exist. Adding or removing courses, students and TAs takes the admin token.
+- A change that is already in place is not an error: adding a student who is already enrolled, or removing a TA who is not assigned, says so and exits 0. So a command that timed out can simply be run again.
+- `addcourse` waits up to 10 minutes for the server, every other command 60 seconds. Set `cs30.cli.long-request-timeout-seconds` in `cs30.properties` to wait longer for `addcourse`. A command that times out says so; the server may still finish the work, and running it again is safe.
 - Each command below notes what it changes: **database**, **problem pool** (git), or **read-only**.
 
 Dates are `yyyy-MM-dd`. Date-times are `yyyy-MM-ddTHH:mm:ss`.
@@ -24,8 +26,8 @@ Dates are `yyyy-MM-dd`. Date-times are `yyyy-MM-ddTHH:mm:ss`.
 
 ## Courses
 
-### `addcourse` — load a course from YAML (database + repos)
-Creates or updates every section, lab, problem, and enrollment in the file. Re-running updates existing sections instead of duplicating them. If the repo paths are set, it also initializes the git repos.
+### `addcourse` — load a course from YAML (through the server; admin)
+Sends the file to the server, which creates or updates every section, lab, problem, and enrollment in it. Re-running updates existing sections instead of duplicating them. If the repo paths are set, the server also initializes the git repos (on the server). A file the server cannot read, or one that does not check out (a missing code, a section number used twice), changes nothing.
 
 | Option | Required | Meaning |
 |---|---|---|
@@ -48,7 +50,7 @@ Adds a lab to a course that already exists. Matched by lab number, so re-running
 java -jar cs30-1.0-SNAPSHOT.jar addlab --lab-file=./lab.yml
 ```
 
-### `changeenddate` — change a course's end date (database)
+### `changeenddate` — change a course's end date (through the server; admin)
 
 | Option | Required | Meaning |
 |---|---|---|
@@ -60,7 +62,7 @@ java -jar cs30-1.0-SNAPSHOT.jar changeenddate \
   --course-code=CS30-SU26-S1 --end-date=2026-08-15
 ```
 
-### `removecourse` — delete a course (database)
+### `removecourse` — delete a course (through the server; admin)
 Removes the section from the database. (It only removes a course that is past its end date.)
 
 | Option | Required | Meaning |
@@ -87,7 +89,7 @@ java -jar cs30-1.0-SNAPSHOT.jar findcourse \
 
 ## Students
 
-### `addstudent` / `removestudent` — enroll or unenroll one student (database)
+### `addstudent` / `removestudent` — enroll or unenroll one student (through the server; admin)
 
 | Option | Required | Meaning |
 |---|---|---|
@@ -130,7 +132,7 @@ java -jar cs30-1.0-SNAPSHOT.jar exportcourse \
 
 ## TAs
 
-### `addta` / `removeta` — add or remove one of a section's TAs (database)
+### `addta` / `removeta` — add or remove one of a section's TAs (through the server; admin)
 
 A section may have several TAs. `addta` adds one and leaves any others in place, so run it once per
 TA; `removeta` takes the email of the one to remove. `setta` still works as an alias for `addta`,

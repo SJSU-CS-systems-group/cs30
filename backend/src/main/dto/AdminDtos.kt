@@ -32,8 +32,11 @@ data class AdminOperationResult(
 
     companion object {
         fun notFound(message: String) = AdminOperationResult(errors = listOf(message), outcome = AdminOutcome.NOT_FOUND)
+
+        /** The request itself was wrong, such as a course file that does not parse or a malformed date. */
+        fun invalid(message: String) = AdminOperationResult(errors = listOf(message), outcome = AdminOutcome.INVALID)
     }
 }
 
 /** How an admin operation went. */
-enum class AdminOutcome { DONE, NOT_FOUND, REFUSED }
+enum class AdminOutcome { DONE, NOT_FOUND, REFUSED, INVALID }

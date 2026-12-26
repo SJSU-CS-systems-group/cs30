@@ -244,10 +244,13 @@ the server alone checks permissions and writes data. Done so far:
 
 - `findcourse`, `findstudent`, `exportcourse`, `validatecourse` → `GET /api/admin/courses/...` and
   `GET /api/admin/students` (`CourseAdminController`, documented under [Admin](#admin));
+- `addcourse`, `removecourse`, `changeenddate`, `addstudent`/`removestudent`, `addta`/`removeta` →
+  `PUT`/`DELETE`/`PATCH`/`POST` under `/api/admin/courses` (same controller);
 - `addproblem(s)` → `POST /api/ta/problems/upload[-batch]` (documented under [TA flows](#ta-flows));
 - the Canvas and override commands → `/api/admin/canvas/...` (documented under [Admin](#admin)).
 
-The rest (`addcourse`, `addlab`, `addstudent`, …) still run in-process until the later #292 phases.
+The lab and problem commands (`addlab`, `cancellab`, `updateproblemlanguage`, `removeproblem`) still
+run in-process until the last #292 phase.
 
 Every CLI-token endpoint applies the same rules, in `CliTokenAuthorizer`: the `ADMIN` token may do anything;
 a `TA` token may act only on courses the TA is assigned to (`course_tas`), and a course that does not exist
@@ -377,9 +380,15 @@ Each endpoint answers with an `AdminOperationResult`, whatever the outcome:
 { "messages": ["Course: CS30-F26-S1 (Section 1)", "..."], "errors": [], "changed": false, "error": null }
 ```
 `messages` are lines to show the user, `errors` what went wrong, `error` the same errors joined, for clients
-that only read that field. Status: `200` when done (including a validation that found missing problems -
-the finding is in `errors`), `404` when the course or student is not found, `409` when the operation was
-refused, `401`/`403` (body `{ "error": ... }`) when the token is.
+that only read that field. `changed` says whether a change did anything: repeating one (adding a student
+who is already enrolled) is `200` with `changed: false`, so a client that timed out can safely re-send.
+Status: `200` when done (including a validation that found missing problems - the finding is in
+`errors`), `400` for a malformed request (a course file that does not parse, a bad date), `404` when the
+course or student is not found, `409` when the operation was refused (a course that has not ended, a
+course file that does not check out), `401`/`403` (body `{ "error": ... }`) when the token is.
+
+Changes to courses that share a student repo - and so one course.yml - run one at a time, so a request
+re-sent while the first is still running waits for it instead of racing it.
 
 | Endpoint | CLI command | Who |
 |---|---|---|
@@ -387,6 +396,11 @@ refused, `401`/`403` (body `{ "error": ... }`) when the token is.
 | `GET /api/admin/students?email=` | `findstudent` | admin (every course); a TA (only their own courses) |
 | `GET /api/admin/courses/{code}/export` | `exportcourse` | admin; that course's TA |
 | `GET /api/admin/courses/{code}/validation` | `validatecourse` | admin; that course's TA |
+| `PUT /api/admin/courses` (body: the course.yml, `application/yaml`) | `addcourse` | admin |
+| `DELETE /api/admin/courses/{code}` | `removecourse` | admin |
+| `PATCH /api/admin/courses/{code}/end-date?endDate=yyyy-MM-dd` | `changeenddate` | admin |
+| `POST` / `DELETE /api/admin/courses/{code}/students?email=` | `addstudent` / `removestudent` | admin |
+| `POST` / `DELETE /api/admin/courses/{code}/tas?email=` | `addta` (`setta`) / `removeta` | admin |
 
 `/export` answers `200` with the course.yml text (`text/yaml`): every course stored in the same student repo,
 exactly as the course.yml sync writes it. Its misses and refusals are JSON, so clients should accept both
