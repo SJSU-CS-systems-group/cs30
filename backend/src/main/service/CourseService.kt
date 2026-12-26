@@ -217,42 +217,6 @@ class CourseService(
         return "Deleted course $code"
     }
 
-    @Transactional
-    open fun findCourse(code: String): List<String> {
-        val course = courseRepository.findByCode(code) ?: return listOf("ERROR: ${courseNotFound(code)}")
-        val results = mutableListOf<String>()
-        results.add("Course: ${course.code} (Section ${course.section})")
-        results.add("  Start Date: ${course.startDate.toLocalDate()}")
-        results.add("  End Date: ${course.endDate.toLocalDate()}")
-        results.add("  Problem Git Repository: ${course.problemGitRepo}")
-        results.add("  Student Git Repository: ${course.studentGitRepo}")
-        results.add("  TAs: ${course.taEmails.sorted().joinToString(", ").ifEmpty { "(none)" }}")
-        results.add("  Labs: ${course.labs.size}")
-        for (lab in course.labs) {
-            results.add("    - Lab ${lab.labNumber}: ${lab.startDateTime} to ${lab.endDateTime}")
-        }
-        results.add("  Students enrolled: ${course.students.size}")
-        for (email in course.students) {
-            results.add("    - $email")
-        }
-        return results
-    }
-
-    @Transactional
-    open fun findStudent(email: String): List<String> {
-        val courses = courseRepository.findByStudentEmail(email)
-        if (courses.isEmpty()) {
-            return listOf("ERROR: No courses found for student: $email")
-        }
-        val results = mutableListOf<String>()
-        results.add("Student: $email")
-        results.add("Enrolled in ${courses.size} course(s):")
-        for (course in courses) {
-            results.add("  - ${course.code} (Section ${course.section})")
-        }
-        return results
-    }
-
     /**
      * Applies a whole course.yml - every section, create or update - in one transaction, so the
      * course.yml sync writes and commits once per import instead of once per section.

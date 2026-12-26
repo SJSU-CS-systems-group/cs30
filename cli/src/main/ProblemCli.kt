@@ -264,63 +264,21 @@ class UpdateProblemLanguage(
  * Validate that all problems in a course exist in the git repo.
  * Outputs the problems that are missing from the git repo.
  */
-@Command(name = "validatecourse", description = ["Validate that all course problems exist in the git repo"])
-@Component
-@org.springframework.context.annotation.Scope("prototype")
-class ValidateCourse(
-    private val courseRepository: CourseRepository,
-    private val gitService: GitService,
-    private val courseService: CourseService,
-) : BaseCommand(), Callable<Int> {
+@Command(name = ValidateCourse.NAME, description = ["Validate that all course problems exist in the git repo"])
+class ValidateCourse() : BaseCommand(), Callable<Int> {
+
+    lateinit var cs30: Cs30ApiClient
+
+    constructor(cs30: Cs30ApiClient) : this() {
+        this.cs30 = cs30
+    }
 
     @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var courseCode: String = ""
 
-    override fun call(): Int {
-        val course = courseRepository.findByCode(courseCode)
-        if (course == null) {
-            cli.err("ERROR: Course not found: $courseCode${courseService.currentOrFutureCoursesSuffix()}")
-            return 1
-        }
-        val problemGitRepo = course.problemGitRepo
-        if (problemGitRepo.isBlank()) {
-            cli.err("ERROR: Course does not have a problem git repository configured")
-            return 1
-        }
+    override fun call(): Int = report { cs30.validateCourse(courseCode) }
 
-        cli.out("Validating problems for $courseCode")
-        cli.out("Problem repository: $problemGitRepo")
-        cli.out("")
-
-        val allProblems = course.labs.flatMap { lab -> lab.problems.map { it.name } }.toSet()
-
-        if (allProblems.isEmpty()) {
-            cli.out("No problems found in course.")
-            return 0
-        }
-
-        cli.out("Checking ${allProblems.size} problem(s)...")
-        cli.out("")
-
-        val missingProblems = mutableListOf<String>()
-        for (problemName in allProblems.sorted()) {
-            val exists = gitService.problemExistsInRepo(problemGitRepo, problemName)
-            if (exists) {
-                cli.out("  ✓ $problemName")
-            } else {
-                cli.out("  ✗ $problemName (MISSING)")
-                missingProblems.add(problemName)
-            }
-        }
-
-        cli.out("")
-        return if (missingProblems.isEmpty()) {
-            cli.out("All problems exist in the git repo.")
-            0
-        } else {
-            cli.err("Missing problems (${missingProblems.size}):")
-            missingProblems.forEach { cli.err("  - $it") }
-            1
-        }
+    internal companion object {
+        const val NAME = "validatecourse"
     }
 }

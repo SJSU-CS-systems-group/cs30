@@ -1,5 +1,6 @@
 package com.cs30.cli
 
+import com.cs30.server.dto.AdminOperationResult
 import com.cs30.server.dto.CanvasLabPlan
 import com.cs30.server.dto.CourseQuery
 import com.cs30.server.dto.CourseRef
@@ -16,22 +17,28 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.UUID
 
 /** Raised for any problem talking to the cs30 server, with a message fit to print as it is. */
 class Cs30ApiException(message: String) : RuntimeException(message)
 
 /**
  * The cs30 server as the commands that run remotely see it: the endpoints CanvasSyncController
- * exposes, authenticated with the CLI token. This is the only way those commands reach cs30 - they
+ * and CourseAdminController expose, authenticated with the CLI token. This is the only way those commands reach cs30 - they
  * have no database or repository access of their own, so they can run from any machine.
  *
  * Configuration is checked on first use rather than in the constructor, so a command can still
  * print its help on a machine where nothing is configured yet.
+ *
+ * Every request of one command run carries the same [requestId] (`X-Request-Id`), which the server
+ * logs, so a run can be traced in the server log.
  */
 class Cs30ApiClient(
     private val baseUrl: String,
     private val token: String,
 ) {
+    val requestId: String = UUID.randomUUID().toString()
+
     private val mapper = jacksonObjectMapper()
         .registerModule(JavaTimeModule())
         // The server may grow fields; an older CLI keeps working.
@@ -105,6 +112,23 @@ class Cs30ApiClient(
     fun removeStudentOverride(email: String): String =
         serverMessage(send("DELETE", OVERRIDES_PATH, listOf("email" to email), "remove override for $email"))
 
+    /** The course's settings, TAs, labs and roster. */
+    fun findCourse(code: String): AdminOperationResult =
+        sendForResult("GET", "/api/admin/courses/${segment(code)}", emptyList(), "read course $code")
+
+    /** The courses a student is enrolled in (for a TA token, only the TA's own courses). */
+    fun findStudent(email: String): AdminOperationResult =
+        sendForResult("GET", "/api/admin/students", listOf("email" to email), "look up student $email")
+
+    /** The course.yml covering the course, as the server's course.yml sync writes it. */
+    fun exportCourse(code: String): String =
+        // JSON too: a refusal or a miss comes back as a JSON error, which a YAML-only Accept would turn into a 406.
+        send("GET", "/api/admin/courses/${segment(code)}/export", emptyList(), "export course $code", accept = "text/yaml, application/json")
+
+    /** Whether every problem the course uses is in its problem pool. */
+    fun validateCourse(code: String): AdminOperationResult =
+        sendForResult("GET", "/api/admin/courses/${segment(code)}/validation", emptyList(), "validate course $code")
+
     /** The `message` field of a success body. Not JSON at all throws, like every other response. */
     private fun serverMessage(body: String): String =
         mapper.readValue<Map<String, String?>>(body)["message"] ?: "OK"
@@ -131,19 +155,64 @@ class Cs30ApiClient(
         send("GET", path, query, describe)
 
     /**
+     * Sends an admin operation and returns its result - including when the server answers 4xx with
+     * one, such as an unknown course, so the command reports it like any other outcome. A refusal
+     * of the token itself, or an answer that is no result at all, is a Cs30ApiException as for [send].
+     */
+    private fun sendForResult(
+        method: String,
+        path: String,
+        query: List<Pair<String, String>>,
+        describe: String,
+    ): AdminOperationResult {
+        val (status, body) = exchange(method, path, query, describe, accept = "application/json")
+        if (status in 200..299 || (status in 400..499 && status != 401 && status != 403 && isResult(body))) {
+            return mapper.readValue(body)
+        }
+        throw failure(status, body, describe)
+    }
+
+    /** Whether [body] is an AdminOperationResult rather than a bare `{"error": …}` or HTML. */
+    private fun isResult(body: String): Boolean = try {
+        mapper.readTree(body)?.has("errors") == true
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
      * Sends [method] to [path] and returns the body of a 2xx response. Anything else becomes a
      * Cs30ApiException that says what went wrong in the server's own words when it gave any (the
      * `error` field of its JSON body), so a refused token or an unknown course reads the same over
      * HTTP as it did when the command ran on the server.
      */
-    private fun send(method: String, path: String, query: List<Pair<String, String>>, describe: String): String {
+    private fun send(
+        method: String,
+        path: String,
+        query: List<Pair<String, String>>,
+        describe: String,
+        accept: String = "application/json",
+    ): String {
+        val (status, body) = exchange(method, path, query, describe, accept)
+        if (status in 200..299) return body
+        throw failure(status, body, describe)
+    }
+
+    /** One request, answered with its status and body; only a request that gets no answer throws. */
+    private fun exchange(
+        method: String,
+        path: String,
+        query: List<Pair<String, String>>,
+        describe: String,
+        accept: String,
+    ): Pair<Int, String> {
         requireConfig()
         val url = baseUrl.trimEnd('/') + path +
             if (query.isEmpty()) "" else "?" +
                 query.joinToString("&") { (name, value) -> name + "=" + URLEncoder.encode(value, Charsets.UTF_8) }
         val request = HttpRequest.newBuilder(URI.create(url))
             .header("Authorization", "Bearer $token")
-            .header("Accept", "application/json")
+            .header("Accept", accept)
+            .header("X-Request-Id", requestId)
             .timeout(REQUEST_TIMEOUT)
             .method(method, HttpRequest.BodyPublishers.noBody())
             .build()
@@ -159,12 +228,13 @@ class Cs30ApiClient(
             throw Cs30ApiException("$describe interrupted")
         }
 
-        val status = response.statusCode()
-        val body = response.body().orEmpty()
-        if (status in 200..299) return body
+        return response.statusCode() to response.body().orEmpty()
+    }
 
+    /** What a non-2xx answer means, in the server's own words when it gave any. */
+    private fun failure(status: Int, body: String, describe: String): Cs30ApiException {
         val error = errorMessage(body)
-        throw Cs30ApiException(
+        return Cs30ApiException(
             when (status) {
                 401 -> "the server rejected the CLI token: ${error ?: "HTTP 401"}"
                 403, 404 -> error ?: "$describe failed: HTTP $status"
@@ -173,6 +243,9 @@ class Cs30ApiClient(
             }
         )
     }
+
+    /** [value] as one URL path segment: a course code is written into the path. */
+    private fun segment(value: String): String = URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")
 
     /** The `error` field of the JSON body the server sends on failure, or null when there is none. */
     private fun errorMessage(body: String): String? = try {

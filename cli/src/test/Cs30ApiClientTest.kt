@@ -17,7 +17,7 @@ import java.net.InetSocketAddress
 import java.time.LocalDateTime
 
 /**
- * The CLI's side of the contract with CanvasSyncController, against a stand-in server: what goes
+ * The CLI's side of the contract with CanvasSyncController and CourseAdminController, against a stand-in server: what goes
  * on the wire, how the JSON comes back, and how each failure reads to the person running the
  * command - those messages are all they get, since the server's log is not in front of them.
  */
@@ -30,6 +30,8 @@ class Cs30ApiClientTest {
     private var receivedAuthorization: String? = null
     private var receivedTarget: String? = null
     private var receivedMethod: String? = null
+    private var receivedRequestId: String? = null
+    private var receivedAccept: String? = null
 
     @BeforeEach
     fun start() {
@@ -38,6 +40,8 @@ class Cs30ApiClientTest {
             receivedAuthorization = exchange.requestHeaders.getFirst("Authorization")
             receivedTarget = exchange.requestURI.toString()
             receivedMethod = exchange.requestMethod
+            receivedRequestId = exchange.requestHeaders.getFirst("X-Request-Id")
+            receivedAccept = exchange.requestHeaders.getFirst("Accept")
             val bytes = body.toByteArray()
             exchange.responseHeaders.add("Content-Type", contentType)
             exchange.sendResponseHeaders(status, bytes.size.toLong())
@@ -241,5 +245,72 @@ class Cs30ApiClientTest {
             failure { client(token = " ").labPlan("CS30", 1) },
         )
         assertNull(receivedTarget, "nothing should have reached the server")
+    }
+
+    // ---------------------------------------------------------------- admin operations
+
+    @Test
+    fun `findCourse puts the code in the path and parses the result`() {
+        body = """{"messages":["Course: CS 30-S1 (Section 1)"],"errors":[],"changed":false,"error":null,"addedLater":1}"""
+
+        val result = client().findCourse("CS 30-S1")
+
+        assertEquals("/api/admin/courses/CS%2030-S1", receivedTarget)
+        assertEquals("GET", receivedMethod)
+        assertEquals(listOf("Course: CS 30-S1 (Section 1)"), result.messages)
+        assertTrue(result.errors.isEmpty())
+    }
+
+    @Test
+    fun `a 404 or 409 result is returned to report, not thrown`() {
+        status = 404
+        body = """{"messages":[],"errors":["Course not found: NOPE"],"changed":false,"error":"Course not found: NOPE"}"""
+        assertEquals(listOf("Course not found: NOPE"), client().findCourse("NOPE").errors)
+
+        status = 409
+        body = """{"messages":[],"errors":["no problem repo"],"changed":false,"error":"no problem repo"}"""
+        assertEquals(listOf("no problem repo"), client().validateCourse("CS30-F26-S1").errors)
+        assertEquals("/api/admin/courses/CS30-F26-S1/validation", receivedTarget)
+    }
+
+    @Test
+    fun `a refused token is still an exception for admin operations`() {
+        status = 403
+        body = """{"error":"This token is not the TA for CS30-F26-S2"}"""
+
+        assertEquals("This token is not the TA for CS30-F26-S2", failure { client().findCourse("CS30-F26-S2") })
+    }
+
+    @Test
+    fun `findStudent sends the email as a query parameter`() {
+        body = """{"messages":["Student: a+b@sjsu.edu"],"errors":[],"changed":false}"""
+
+        client().findStudent("a+b@sjsu.edu")
+
+        assertEquals("/api/admin/students?email=a%2Bb%40sjsu.edu", receivedTarget)
+    }
+
+    @Test
+    fun `exportCourse asks for YAML and returns the text as it is`() {
+        contentType = "text/yaml"
+        body = "sections:\n- code: \"CS30-F26-S1\"\n"
+
+        assertEquals(body, client().exportCourse("CS30-F26-S1"))
+        assertEquals("/api/admin/courses/CS30-F26-S1/export", receivedTarget)
+        assertEquals("text/yaml, application/json", receivedAccept)
+    }
+
+    @Test
+    fun `every request of one client carries the same request id`() {
+        body = """{"messages":[],"errors":[],"changed":false}"""
+        val client = client()
+
+        client.findCourse("A")
+        val first = receivedRequestId
+        client.findStudent("a@sjsu.edu")
+
+        assertEquals(client.requestId, first)
+        assertEquals(client.requestId, receivedRequestId)
+        assertTrue(client.requestId != client().requestId, "each run gets its own id")
     }
 }

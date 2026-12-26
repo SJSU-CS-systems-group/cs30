@@ -5,6 +5,7 @@ import com.cs30.server.dto.CourseInput
 import com.cs30.server.service.CliTokenService
 import com.cs30.server.repository.CourseRepository
 import com.cs30.server.service.CourseAccessService
+import com.cs30.server.service.CourseAdminService
 import com.cs30.server.service.CourseService
 import com.cs30.server.service.CourseYamlService
 import com.cs30.server.service.GitService
@@ -39,6 +40,7 @@ class CourseYamlSyncIntegrationTest {
     @Autowired lateinit var gitService: GitService
     @Autowired lateinit var courseRepository: CourseRepository
     @Autowired lateinit var courseAccess: CourseAccessService
+    @Autowired lateinit var courseAdminService: CourseAdminService
 
     @TempDir lateinit var tempDir: File
 
@@ -177,16 +179,11 @@ class CourseYamlSyncIntegrationTest {
     }
 
     @Test
-    fun `the written file round-trips through exportcourse unchanged`() {
+    fun `the written file round-trips through the export unchanged`() {
         runCli("addcourse", "--course-file", courseFile(1, 2).absolutePath)
 
-        val exported = File(tempDir, "exported.yml")
-        assertEquals(
-            0,
-            runCli("exportcourse", "--course-code", code(2), "--output", exported.absolutePath)
-        )
-
-        assertEquals(syncedFile().readText(), exported.readText())
+        // exportcourse calls the server, whose export endpoint answers with exactly this.
+        assertEquals(syncedFile().readText(), courseAdminService.exportCourse(code(2)))
     }
 
     @Test

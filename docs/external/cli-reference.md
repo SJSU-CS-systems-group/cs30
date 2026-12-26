@@ -14,7 +14,8 @@ java -jar cs30-1.0-SNAPSHOT.jar <command> [options]
 
 - Every command has `--help` and `-h`.
 - Any command that touches the database also accepts `--db-url`, `--db-user`, `--db-pass`. Leave them off when you run on the server; add them otherwise. See [getting started]({% link external/getting-started.md %}).
-- The Canvas commands (`course2canvas`, `submissions2canvas`) never touch the database: they read the course through the server over HTTPS, so they take `--server <url>` and `--token <cli token>` instead - or `CS30_BACKEND_URL` / `CS30_ADMIN_TOKEN` in the environment, or `cs30.backend.url` / `cs30.cli.token` in `cs30.properties` (`cs30 doctor` asks for both). See [Canvas](#canvas).
+- Some commands never touch the database: they go through the server over HTTPS, so they take `--server <url>` and `--token <cli token>` instead - or `CS30_BACKEND_URL` / `CS30_ADMIN_TOKEN` in the environment, or `cs30.backend.url` / `cs30.cli.token` in `cs30.properties` (`cs30 doctor` asks for both). They run from any machine that can reach the server. These are the Canvas and override commands (see [Canvas](#canvas)) and `findcourse`, `findstudent`, `exportcourse` and `validatecourse`; the rest move to the server in later releases (issue #292).
+- Through the server, the admin token can do anything; a TA token reaches only the courses that TA is assigned to, and is refused for any other course, including one that does not exist.
 - Each command below notes what it changes: **database**, **problem pool** (git), or **read-only**.
 
 Dates are `yyyy-MM-dd`. Date-times are `yyyy-MM-ddTHH:mm:ss`.
@@ -71,7 +72,7 @@ java -jar cs30-1.0-SNAPSHOT.jar removecourse \
   --course-code=CS30-F24-S1
 ```
 
-### `findcourse` — show a course and its students (read-only)
+### `findcourse` — show a course and its students (read-only, through the server)
 
 | Option | Required | Meaning |
 |---|---|---|
@@ -101,7 +102,8 @@ java -jar cs30-1.0-SNAPSHOT.jar removestudent \
   --course-code=CS30-SU26-S1 --email=jane@sjsu.edu
 ```
 
-### `findstudent` — list a student's courses (read-only)
+### `findstudent` — list a student's courses (read-only, through the server)
+With a TA token, only the TA's own courses are listed.
 
 | Option | Required | Meaning |
 |---|---|---|
@@ -109,6 +111,19 @@ java -jar cs30-1.0-SNAPSHOT.jar removestudent \
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar findstudent --email=jane@sjsu.edu
+```
+
+### `exportcourse` — save a course's current state as course.yml (read-only, through the server)
+Writes the course.yml covering the course: every section stored in the same student repo, exactly as the server keeps it in that repo. Edit and re-import this file rather than an old copy.
+
+| Option | Required | Meaning |
+|---|---|---|
+| `--course-code <code>` | yes | the course's unique code, e.g. `CS30-SU26-S1` |
+| `--output <path>` | no | file to write; prints to the screen when left off |
+
+```bash
+java -jar cs30-1.0-SNAPSHOT.jar exportcourse \
+  --course-code=CS30-SU26-S1 --output=course.yml
 ```
 
 ---
@@ -229,7 +244,7 @@ java -jar cs30-1.0-SNAPSHOT.jar cancellab \
 
 ## Checks
 
-### `validatecourse` — confirm every referenced problem exists (read-only)
+### `validatecourse` — confirm every referenced problem exists (read-only, through the server)
 Checks each problem the course references against the problem pool and lists any that are missing. Exits with an error if something is missing. Run it before a lab opens.
 
 | Option | Required | Meaning |

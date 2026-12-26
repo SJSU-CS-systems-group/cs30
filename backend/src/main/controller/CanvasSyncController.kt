@@ -2,13 +2,12 @@ package com.cs30.server.controller
 
 import com.cs30.server.dto.CourseQuery
 import com.cs30.server.dto.StudentOverrideDto
-import com.cs30.server.models.CliToken
 import com.cs30.server.models.CliTokenRole
 import com.cs30.server.models.StudentOverride
-import com.cs30.server.repository.CourseRepository
 import com.cs30.server.repository.StudentOverrideRepository
 import com.cs30.server.service.CanvasSyncService
-import com.cs30.server.service.CliTokenService
+import com.cs30.server.service.CliTokenAccess
+import com.cs30.server.service.CliTokenAuthorizer
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -25,18 +24,17 @@ import org.springframework.web.bind.annotation.RestController
  * (window, problems, roster) and each student's best submission. The CLI runs these anywhere - it
  * has no database or repo access of its own - so this is where the data leaves the server.
  *
- * Gated by the CLI token rather than a browser session, like the problem upload endpoints. The
- * admin token reaches any course; a TA token only the section that TA is assigned to
- * (course_tas), the same ownership rule the TA dashboard applies. Lives under /api/admin/ so
+ * Gated by the CLI token rather than a browser session, like the problem upload endpoints, with
+ * the rules in [CliTokenAuthorizer]: the admin token reaches any course, a TA token only the
+ * courses that TA is assigned to (course_tas), the same ownership rule the TA dashboard applies. Lives under /api/admin/ so
  * the IP allowlist and kiosk gate leave it alone (see WebConfig): being reachable from off campus
  * is the point.
  */
 @RestController
 @RequestMapping("/api/admin/canvas")
 class CanvasSyncController(
-    private val cliTokenService: CliTokenService,
+    private val authorizer: CliTokenAuthorizer,
     private val canvasSyncService: CanvasSyncService,
-    private val courseRepository: CourseRepository,
     private val studentOverrideRepository: StudentOverrideRepository,
 ) {
     private val log = LoggerFactory.getLogger(CanvasSyncController::class.java)
@@ -54,9 +52,9 @@ class CanvasSyncController(
         @RequestParam(defaultValue = "false") active: Boolean,
         @RequestHeader("Authorization", required = false) authHeader: String?,
     ): ResponseEntity<Any> {
-        val token = when (val caller = caller(authHeader)) {
-            is Access.Denied -> return caller.response
-            is Access.Allowed -> caller.token
+        val token = when (val access = authorizer.authorize(authHeader)) {
+            is CliTokenAccess.Denied -> return access.response
+            is CliTokenAccess.Granted -> access.token
         }
         val taEmail = token.email.takeIf { token.role == CliTokenRole.TA }
         val query = CourseQuery(code, active)
@@ -76,9 +74,9 @@ class CanvasSyncController(
         @RequestParam lab: Int,
         @RequestHeader("Authorization", required = false) authHeader: String?,
     ): ResponseEntity<Any> {
-        val token = when (val access = access(authHeader, code)) {
-            is Access.Denied -> return access.response
-            is Access.Allowed -> access.token
+        val token = when (val access = authorizer.authorizeCourse(authHeader, code)) {
+            is CliTokenAccess.Denied -> return access.response
+            is CliTokenAccess.Granted -> access.token
         }
         return try {
             val plan = canvasSyncService.labPlan(code, lab)
@@ -99,9 +97,9 @@ class CanvasSyncController(
         @RequestParam problem: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
     ): ResponseEntity<Any> {
-        val token = when (val access = access(authHeader, code)) {
-            is Access.Denied -> return access.response
-            is Access.Allowed -> access.token
+        val token = when (val access = authorizer.authorizeCourse(authHeader, code)) {
+            is CliTokenAccess.Denied -> return access.response
+            is CliTokenAccess.Granted -> access.token
         }
         return try {
             val submissions = canvasSyncService.bestSubmissions(code, lab, problem)
@@ -123,15 +121,15 @@ class CanvasSyncController(
      * the lab endpoints are: any admin or TA token may read them - submissions2canvas fetches them
      * on every run, and TAs run that for their sections. Changing one is scoped like the lab
      * endpoints, transposed from a section to a student: the admin may change any override, a TA
-     * only one for a student enrolled in a section they are the TA of (see [overrideWriter]).
+     * only one for a student enrolled in a course they are the TA of (see [CliTokenAuthorizer.authorizeStudentChange]).
      */
     @GetMapping("/overrides")
     fun listOverrides(
         @RequestHeader("Authorization", required = false) authHeader: String?,
     ): ResponseEntity<Any> {
-        val token = anyToken(authHeader) ?: return error(HttpStatus.UNAUTHORIZED, "Valid CLI token required")
-        if (token.role != CliTokenRole.ADMIN && token.role != CliTokenRole.TA) {
-            return error(HttpStatus.FORBIDDEN, "Only the admin or a TA can use this")
+        val token = when (val access = authorizer.authorize(authHeader)) {
+            is CliTokenAccess.Denied -> return access.response
+            is CliTokenAccess.Granted -> access.token
         }
         val overrides = studentOverrideRepository.findAll()
             .map { StudentOverrideDto(it.email, it.studentId) }
@@ -152,9 +150,9 @@ class CanvasSyncController(
         if (normalizedEmail.isEmpty() || normalizedId.isEmpty()) {
             return error(HttpStatus.BAD_REQUEST, "Both email and studentId are required")
         }
-        val token = when (val access = overrideWriter(authHeader, normalizedEmail)) {
-            is Access.Denied -> return access.response
-            is Access.Allowed -> access.token
+        val token = when (val access = authorizer.authorizeStudentChange(authHeader, normalizedEmail)) {
+            is CliTokenAccess.Denied -> return access.response
+            is CliTokenAccess.Granted -> access.token
         }
         val previous = studentOverrideRepository.findById(normalizedEmail).orElse(null)?.studentId
         studentOverrideRepository.save(StudentOverride(normalizedEmail, normalizedId))
@@ -173,9 +171,9 @@ class CanvasSyncController(
         @RequestHeader("Authorization", required = false) authHeader: String?,
     ): ResponseEntity<Any> {
         val normalizedEmail = email.trim().lowercase()
-        val token = when (val access = overrideWriter(authHeader, normalizedEmail)) {
-            is Access.Denied -> return access.response
-            is Access.Allowed -> access.token
+        val token = when (val access = authorizer.authorizeStudentChange(authHeader, normalizedEmail)) {
+            is CliTokenAccess.Denied -> return access.response
+            is CliTokenAccess.Granted -> access.token
         }
         if (!studentOverrideRepository.existsById(normalizedEmail)) {
             return error(HttpStatus.NOT_FOUND, "No override for $normalizedEmail")
@@ -183,78 +181,6 @@ class CanvasSyncController(
         studentOverrideRepository.deleteById(normalizedEmail)
         log.info("[canvas-sync] {} removed student override {}", token.email, normalizedEmail)
         return ResponseEntity.ok(mapOf("message" to "Removed override $normalizedEmail"))
-    }
-
-    private fun anyToken(authHeader: String?): CliToken? = cliTokenService.resolveAuthorization(authHeader)
-
-    /**
-     * Who may change the override for [studentEmail] (already lowercased): the admin, or the TA of
-     * a section that student is enrolled in - the same ownership rule the lab endpoints apply,
-     * carried from the section to the student.
-     */
-    private fun overrideWriter(authHeader: String?, studentEmail: String): Access {
-        val token = anyToken(authHeader)
-            ?: return Access.Denied(error(HttpStatus.UNAUTHORIZED, "Valid CLI token required"))
-        return when (token.role) {
-            CliTokenRole.ADMIN -> Access.Allowed(token)
-            CliTokenRole.TA -> {
-                val enrolled = courseRepository.findByTaEmail(token.email).any { course ->
-                    course.students.any { it.equals(studentEmail, ignoreCase = true) }
-                }
-                if (enrolled) {
-                    Access.Allowed(token)
-                } else {
-                    log.warn(
-                        "[canvas-sync] TA {} denied: {} is not enrolled in their section(s)",
-                        token.email, studentEmail,
-                    )
-                    Access.Denied(
-                        error(
-                            HttpStatus.FORBIDDEN,
-                            "This token can only change overrides for students enrolled in its own section(s), " +
-                                "and $studentEmail is not",
-                        )
-                    )
-                }
-            }
-            else -> Access.Denied(error(HttpStatus.FORBIDDEN, "Only the admin or a TA can use this"))
-        }
-    }
-
-    /** Either the caller's token, when it may read this course section, or the response to send instead. */
-    private sealed interface Access {
-        data class Allowed(val token: CliToken) : Access
-        data class Denied(val response: ResponseEntity<Any>) : Access
-    }
-
-    /**
-     * The caller's token when it is one these endpoints accept at all: the admin's or a TA's. That
-     * leaves PROFESSOR, and nothing issues such a token today.
-     */
-    private fun caller(authHeader: String?): Access {
-        val token = cliTokenService.resolveAuthorization(authHeader)
-            ?: return Access.Denied(error(HttpStatus.UNAUTHORIZED, "Valid CLI token required"))
-        return when (token.role) {
-            CliTokenRole.ADMIN, CliTokenRole.TA -> Access.Allowed(token)
-            else -> Access.Denied(error(HttpStatus.FORBIDDEN, "Only the admin or the section's TA can use this"))
-        }
-    }
-
-    /**
-     * A TA is checked against the exact section asked for, and a course that does not exist looks
-     * the same to them as one they are not assigned to: 403 either way, so the endpoint reveals
-     * nothing about other courses.
-     */
-    private fun access(authHeader: String?, code: String): Access {
-        val token = when (val caller = caller(authHeader)) {
-            is Access.Denied -> return caller
-            is Access.Allowed -> caller.token
-        }
-        if (token.role == CliTokenRole.ADMIN) return Access.Allowed(token)
-        val assigned = courseRepository.findByTaEmail(token.email).any { it.code == code }
-        if (assigned) return Access.Allowed(token)
-        log.warn("[canvas-sync] TA {} denied: not the TA for {}", token.email, code)
-        return Access.Denied(error(HttpStatus.FORBIDDEN, "This token is not the TA for $code"))
     }
 
     private fun error(status: HttpStatus, message: String): ResponseEntity<Any> =

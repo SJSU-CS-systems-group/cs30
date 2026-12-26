@@ -13,6 +13,10 @@ internal val REMOTE_COMMANDS: Set<String> = setOf(
     AddOverride.NAME,
     RemoveOverride.NAME,
     ListOverrides.NAME,
+    FindCourse.NAME,
+    FindStudent.NAME,
+    ExportCourse.NAME,
+    ValidateCourse.NAME,
 )
 
 /** What the remote commands need, resolved from every place it can be configured. */
@@ -88,6 +92,10 @@ internal fun remoteCommand(name: String, settings: RemoteSettings): Callable<Int
         AddOverride.NAME -> AddOverride(cs30)
         RemoveOverride.NAME -> RemoveOverride(cs30)
         ListOverrides.NAME -> ListOverrides(cs30)
+        FindCourse.NAME -> FindCourse(cs30)
+        FindStudent.NAME -> FindStudent(cs30)
+        ExportCourse.NAME -> ExportCourse(cs30)
+        ValidateCourse.NAME -> ValidateCourse(cs30)
         else -> throw IllegalArgumentException("'$name' does not run remotely")
     }
 }

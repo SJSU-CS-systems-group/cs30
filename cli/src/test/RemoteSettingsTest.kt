@@ -2,12 +2,16 @@ package cli
 
 import com.cs30.cli.AddOverride
 import com.cs30.cli.Course2Canvas
+import com.cs30.cli.ExportCourse
+import com.cs30.cli.FindCourse
+import com.cs30.cli.FindStudent
 import com.cs30.cli.GlobalOptions
 import com.cs30.cli.ListOverrides
 import com.cs30.cli.REMOTE_COMMANDS
 import com.cs30.cli.RemoteSettings
 import com.cs30.cli.RemoveOverride
 import com.cs30.cli.Submissions2Canvas
+import com.cs30.cli.ValidateCourse
 import com.cs30.cli.readConfigFiles
 import com.cs30.cli.remoteCommand
 import com.cs30.cli.remoteSettings
@@ -119,9 +123,12 @@ class RemoteSettingsTest {
     }
 
     @Test
-    fun `only the Canvas and override commands run remotely`() {
+    fun `the Canvas, override and read-only course commands run remotely`() {
         assertEquals(
-            setOf("course2canvas", "submissions2canvas", "addoverride", "removeoverride", "listoverrides"),
+            setOf(
+                "course2canvas", "submissions2canvas", "addoverride", "removeoverride", "listoverrides",
+                "findcourse", "findstudent", "exportcourse", "validatecourse",
+            ),
             REMOTE_COMMANDS,
         )
 
@@ -131,7 +138,11 @@ class RemoteSettingsTest {
         assertTrue(remoteCommand("addoverride", settings) is AddOverride)
         assertTrue(remoteCommand("removeoverride", settings) is RemoveOverride)
         assertTrue(remoteCommand("listoverrides", settings) is ListOverrides)
-        // Everything else still needs the database, and so the Spring application.
+        assertTrue(remoteCommand("findcourse", settings) is FindCourse)
+        assertTrue(remoteCommand("findstudent", settings) is FindStudent)
+        assertTrue(remoteCommand("exportcourse", settings) is ExportCourse)
+        assertTrue(remoteCommand("validatecourse", settings) is ValidateCourse)
+        // Everything else still needs the database, and so the Spring application, until #292 moves it.
         assertThrows(IllegalArgumentException::class.java) { remoteCommand("addcourse", settings) }
     }
 }

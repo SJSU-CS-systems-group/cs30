@@ -86,7 +86,9 @@ class CliApplicationGatingTest {
 
     @Test
     fun `admin token is NOT blocked from addcourse`() {
-        val admin = cliTokenService.getOrCreateAdminToken("admin-gating-1@test.edu")
+        // reset, not getOrCreate: the context (and its database) is shared with other test classes,
+        // and getOrCreate hands back the raw value only to whichever test creates the token first.
+        val admin = cliTokenService.resetAdminToken("admin-gating-1@test.edu")
         val app = CliApplication(factory, cliTokenService, admin.rawToken!!)
         val stderr = captureStderr { app.run("addcourse", "--course-file", "/nonexistent.yml") }
         // It'll fail because the file doesn't exist, not because of the role gate.

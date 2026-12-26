@@ -1,7 +1,6 @@
 package com.cs30.cli
 
 import com.cs30.server.dto.CourseInput
-import com.cs30.server.repository.CourseRepository
 import com.cs30.server.service.AppTimeZoneService
 import com.cs30.server.service.CourseService
 import com.cs30.server.service.CourseYamlService
@@ -167,44 +166,45 @@ class RemoveStudent(
     }
 }
 
-@Command(name = "findcourse", description = ["Display course attributes and enrolled students"])
-@Component
-@org.springframework.context.annotation.Scope("prototype")
-class FindCourse(
-    private val courseService: CourseService
-) : BaseCommand(), Callable<Int> {
+@Command(name = FindCourse.NAME, description = ["Display course attributes and enrolled students"])
+class FindCourse() : BaseCommand(), Callable<Int> {
+
+    /** See Course2Canvas: set by main() or by tests, absent only in the help listing. */
+    lateinit var cs30: Cs30ApiClient
+
+    constructor(cs30: Cs30ApiClient) : this() {
+        this.cs30 = cs30
+    }
 
     @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var code: String = ""
 
-    override fun call(): Int {
-        val results = courseService.findCourse(code)
-        results.forEach {
-            if (it.startsWith("ERROR:")) cli.err(it) else cli.out(it)
-        }
-        return if (results.any { it.startsWith("ERROR:") }) 1 else 0
+    override fun call(): Int = report { cs30.findCourse(code) }
+
+    internal companion object {
+        const val NAME = "findcourse"
     }
 }
 
 /**
  * Find all courses that contain a student email and print the course code and section.
  */
-@Command(name = "findstudent", description = ["Find courses containing a student email"])
-@Component
-@org.springframework.context.annotation.Scope("prototype")
-class FindStudent(
-    private val courseService: CourseService
-) : BaseCommand(), Callable<Int> {
+@Command(name = FindStudent.NAME, description = ["Find courses containing a student email"])
+class FindStudent() : BaseCommand(), Callable<Int> {
+
+    lateinit var cs30: Cs30ApiClient
+
+    constructor(cs30: Cs30ApiClient) : this() {
+        this.cs30 = cs30
+    }
 
     @Option(names = ["--email"], description = ["Student email"], required = true)
     var email: String = ""
 
-    override fun call(): Int {
-        val results = courseService.findStudent(email)
-        results.forEach {
-            if (it.startsWith("ERROR:")) cli.err(it) else cli.out(it)
-        }
-        return if (results.any { it.startsWith("ERROR:") }) 1 else 0
+    override fun call(): Int = report { cs30.findStudent(email) }
+
+    internal companion object {
+        const val NAME = "findstudent"
     }
 }
 
@@ -260,16 +260,17 @@ class RemoveTA(
 }
 
 /**
- * Export the current DB state of a course as a course.yml file.
- * Accessible to both admin and TA tokens (read-only).
+ * Export the current state of a course as a course.yml file, as the server's course.yml sync writes
+ * it: every course stored in the same student repo. Accessible to both admin and TA tokens (read-only).
  */
-@Command(name = "exportcourse", description = ["Export current DB state of a course as course.yml"])
-@Component
-@org.springframework.context.annotation.Scope("prototype")
-class ExportCourse(
-    private val courseYamlService: CourseYamlService,
-    private val courseRepository: CourseRepository,
-) : BaseCommand(), Callable<Int> {
+@Command(name = ExportCourse.NAME, description = ["Export current DB state of a course as course.yml"])
+class ExportCourse() : BaseCommand(), Callable<Int> {
+
+    lateinit var cs30: Cs30ApiClient
+
+    constructor(cs30: Cs30ApiClient) : this() {
+        this.cs30 = cs30
+    }
 
     @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var code: String = ""
@@ -277,28 +278,25 @@ class ExportCourse(
     @Option(names = ["--output"], description = ["Output file path (default: print to stdout)"], required = false)
     var outputFile: String = ""
 
-    override fun call(): Int {
-        // The file covers every course stored in the same student repo, as the sync writes it.
-        val course = courseRepository.findByCode(code)
-        if (course == null) {
-            cli.err("No course found for $code")
-            return 1
-        }
-        val sections = courseYamlService.findCoursesInRepo(course.studentGitRepo)
-        val yaml = courseYamlService.render(sections)
+    override fun call(): Int = callServer {
+        val yaml = cs30.exportCourse(code)
         if (outputFile.isBlank()) {
             cli.out(yaml)
-        } else {
-            val target = expandHome(outputFile)
-            try {
-                target.writeText(yaml)
-            } catch (e: IOException) {
-                cli.err("ERROR: Cannot write $outputFile: ${e.message}")
-                return 1
-            }
-            cli.out("Exported to ${target.path}")
+            return@callServer 0
         }
-        return 0
+        val target = expandHome(outputFile)
+        try {
+            target.writeText(yaml)
+        } catch (e: IOException) {
+            cli.err("ERROR: Cannot write $outputFile: ${e.message}")
+            return@callServer 1
+        }
+        cli.out("Exported to ${target.path}")
+        0
+    }
+
+    internal companion object {
+        const val NAME = "exportcourse"
     }
 
     /**

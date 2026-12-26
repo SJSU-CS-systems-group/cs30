@@ -13,6 +13,7 @@ import com.cs30.server.models.StudentOverride
 import com.cs30.server.repository.CourseRepository
 import com.cs30.server.repository.StudentOverrideRepository
 import com.cs30.server.service.CanvasSyncService
+import com.cs30.server.service.CliTokenAuthorizer
 import com.cs30.server.service.CliTokenService
 import io.mockk.clearMocks
 import io.mockk.every
@@ -41,7 +42,7 @@ import java.util.Optional
  * parses `startDateTime` back into a LocalDateTime, so its shape is pinned here.
  */
 @WebMvcTest
-@ContextConfiguration(classes = [CanvasSyncController::class, CanvasSyncControllerTest.Mocks::class])
+@ContextConfiguration(classes = [CanvasSyncController::class, CliTokenAuthorizer::class, CanvasSyncControllerTest.Mocks::class])
 @AutoConfigureMockMvc(addFilters = false)
 class CanvasSyncControllerTest {
 
@@ -119,7 +120,7 @@ class CanvasSyncControllerTest {
     fun `a professor token is refused`() {
         mvc.get("/api/admin/canvas/lab?$labQuery") { header("Authorization", "Bearer prof") }.andExpect {
             status { isForbidden() }
-            jsonPath("$.error") { value("Only the admin or the section's TA can use this") }
+            jsonPath("$.error") { value("Only the admin or a TA can use this") }
         }
     }
 
@@ -238,7 +239,7 @@ class CanvasSyncControllerTest {
             status { isForbidden() }
             jsonPath("$.error") {
                 value(
-                    "This token can only change overrides for students enrolled in its own section(s), " +
+                    "This token can only change overrides for students enrolled in its own course(s), " +
                         "and a@example.com is not"
                 )
             }
@@ -398,7 +399,7 @@ class CanvasSyncControllerTest {
         }
         mvc.get("/api/admin/canvas/courses?code=cs30") { header("Authorization", "Bearer prof") }.andExpect {
             status { isForbidden() }
-            jsonPath("$.error") { value("Only the admin or the section's TA can use this") }
+            jsonPath("$.error") { value("Only the admin or a TA can use this") }
         }
         verify(exactly = 0) { canvasSyncService.findCourses(any(), any()) }
     }

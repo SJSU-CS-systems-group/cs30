@@ -200,6 +200,8 @@ Files in the old format, with `code`, `year` and `semester` at the top, are refu
 
 ## Step 5 — Check it before the lab
 
+These checks go through the server, so they need its address and your CLI token: `--server <url>` and `--token <token>`, or `cs30.backend.url` and `cs30.cli.token` in `cs30.properties` (`cs30 doctor` sets both up). They work from any machine that can reach the server.
+
 Confirm every problem your course references actually exists in the pool:
 
 ```bash

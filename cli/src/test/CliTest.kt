@@ -4,6 +4,7 @@ import com.cs30.cli.*
 import com.cs30.server.dto.LabHealthReport
 import com.cs30.server.dto.ProblemHealth
 import com.cs30.server.dto.ProblemStatus
+import com.cs30.server.dto.AdminOperationResult
 import com.cs30.server.models.Course
 import com.cs30.server.models.Problem
 import com.cs30.server.models.ScheduledLab
@@ -471,78 +472,92 @@ class CliTest {
         verify { mockCli.err("Student student@test.edu is not enrolled in CS-101") }
     }
 
-    // ==================== FindCourse Tests ====================
+    // ==================== FindCourse / FindStudent / ValidateCourse Tests ====================
 
     @Test
-    fun `FindCourse should return 0 when course found`() {
-        every { courseService.findCourse("CS-101") } returns
-            listOf(
-                "Course: CS-101",
-                "  Year: 2024",
-                "  Students enrolled: 2",
-                "    - student1@test.edu"
-            )
+    fun `FindCourse prints what the server returns and exits 0`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.findCourse("CS30-F26-S1") } returns
+            AdminOperationResult(messages = listOf("Course: CS30-F26-S1 (Section 1)", "  Students enrolled: 0"))
 
-        val findCourse = FindCourse(courseService)
-        findCourse.code = "CS-101"
-        findCourse.cli = mockCli
-
-        val result = findCourse.call()
+        val result = FindCourse(cs30).apply { code = "CS30-F26-S1"; cli = mockCli }.call()
 
         assertEquals(0, result)
-        verify { mockCli.out("Course: CS-101") }
+        verify { mockCli.out("Course: CS30-F26-S1 (Section 1)") }
+        verify { mockCli.out("  Students enrolled: 0") }
     }
 
     @Test
-    fun `FindCourse should return 1 when course not found`() {
-        every { courseService.findCourse("CS-999") } returns
-            listOf("ERROR: Course not found: CS-999")
+    fun `FindCourse prints the server's errors as ERROR lines and exits 1`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.findCourse("CS-999") } returns AdminOperationResult.notFound("Course not found: CS-999")
 
-        val findCourse = FindCourse(courseService)
-        findCourse.code = "CS-999"
-        findCourse.cli = mockCli
-
-        val result = findCourse.call()
+        val result = FindCourse(cs30).apply { code = "CS-999"; cli = mockCli }.call()
 
         assertEquals(1, result)
         verify { mockCli.err("ERROR: Course not found: CS-999") }
     }
 
-    // ==================== FindStudent Tests ====================
+    @Test
+    fun `FindCourse reports a server it cannot reach instead of throwing`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.findCourse(any()) } throws Cs30ApiException("cannot reach https://cs30.test: Connection refused")
+
+        val result = FindCourse(cs30).apply { code = "CS30-F26-S1"; cli = mockCli }.call()
+
+        assertEquals(1, result)
+        verify { mockCli.err("ERROR: cannot reach https://cs30.test: Connection refused") }
+    }
 
     @Test
-    fun `FindStudent should return 0 when student found in courses`() {
-        every { courseService.findStudent("student@test.edu") } returns
-            listOf(
-                "Student: student@test.edu",
-                "Enrolled in 2 course(s):",
-                "  - CS-101",
-                "  - CS-102 (Section 1)"
-            )
+    fun `FindStudent prints the student's courses`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.findStudent("student@test.edu") } returns
+            AdminOperationResult(messages = listOf("Student: student@test.edu", "Enrolled in 1 course(s):"))
 
-        val findStudent = FindStudent(courseService)
-        findStudent.email = "student@test.edu"
-        findStudent.cli = mockCli
-
-        val result = findStudent.call()
+        val result = FindStudent(cs30).apply { email = "student@test.edu"; cli = mockCli }.call()
 
         assertEquals(0, result)
         verify { mockCli.out("Student: student@test.edu") }
     }
 
     @Test
-    fun `FindStudent should return 1 when student not found`() {
-        every { courseService.findStudent("unknown@test.edu") } returns
-            listOf("ERROR: No courses found for student: unknown@test.edu")
+    fun `FindStudent exits 1 when the student is in no course`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.findStudent("unknown@test.edu") } returns
+            AdminOperationResult.notFound("No courses found for student: unknown@test.edu")
 
-        val findStudent = FindStudent(courseService)
-        findStudent.email = "unknown@test.edu"
-        findStudent.cli = mockCli
-
-        val result = findStudent.call()
+        val result = FindStudent(cs30).apply { email = "unknown@test.edu"; cli = mockCli }.call()
 
         assertEquals(1, result)
         verify { mockCli.err("ERROR: No courses found for student: unknown@test.edu") }
+    }
+
+    @Test
+    fun `ValidateCourse prints each problem's check and exits 0 when none is missing`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.validateCourse("CS30-F26-S1") } returns
+            AdminOperationResult(messages = listOf("  ✓ babyshark", "All problems exist in the git repo."))
+
+        val result = ValidateCourse(cs30).apply { courseCode = "CS30-F26-S1"; cli = mockCli }.call()
+
+        assertEquals(0, result)
+        verify { mockCli.out("All problems exist in the git repo.") }
+    }
+
+    @Test
+    fun `ValidateCourse exits 1 and names the missing problems`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.validateCourse("CS30-F26-S1") } returns AdminOperationResult(
+            messages = listOf("  ✗ gone (MISSING)"),
+            errors = listOf("Missing problems (1): gone"),
+        )
+
+        val result = ValidateCourse(cs30).apply { courseCode = "CS30-F26-S1"; cli = mockCli }.call()
+
+        assertEquals(1, result)
+        verify { mockCli.out("  ✗ gone (MISSING)") }
+        verify { mockCli.err("ERROR: Missing problems (1): gone") }
     }
 
     // ====================================================================================
@@ -725,55 +740,6 @@ class CliTest {
         assertEquals(1, result)
     }
 
-    // ==================== ValidateCourse Tests ====================
-
-    @Test
-    fun `ValidateCourse should return 1 when course not found`() {
-        every { courseRepository.findByCode("CS-101") } returns null
-
-        val validateCourse = ValidateCourse(courseRepository, gitService, courseService)
-        validateCourse.courseCode = "CS-101"
-        validateCourse.cli = mockCli
-
-        val result = validateCourse.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err("ERROR: Course not found: CS-101") }
-    }
-
-    @Test
-    fun `ValidateCourse should return 1 when problem git repo is blank`() {
-        val course = mockk<Course>(relaxed = true)
-        every { course.problemGitRepo } returns ""
-        every { courseRepository.findByCode("CS-101") } returns course
-
-        val validateCourse = ValidateCourse(courseRepository, gitService, courseService)
-        validateCourse.courseCode = "CS-101"
-        validateCourse.cli = mockCli
-
-        val result = validateCourse.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err("ERROR: Course does not have a problem git repository configured") }
-    }
-
-    @Test
-    fun `ValidateCourse should return 0 when no problems in course`() {
-        val course = mockk<Course>(relaxed = true)
-        every { course.problemGitRepo } returns "/tmp/problems"
-        every { course.labs } returns mutableListOf()
-        every { courseRepository.findByCode("CS-101") } returns course
-
-        val validateCourse = ValidateCourse(courseRepository, gitService, courseService)
-        validateCourse.courseCode = "CS-101"
-        validateCourse.cli = mockCli
-
-        val result = validateCourse.call()
-
-        assertEquals(0, result)
-        verify { mockCli.out("No problems found in course.") }
-    }
-
     // ====================================================================================
     // Database driver tests
     // ====================================================================================
@@ -801,70 +767,6 @@ class CliTest {
         // It lives in hibernate-community-dialects rather than hibernate-core, so it is a
         // separate dependency and this is what breaks if it goes missing
         assertNotNull(Class.forName("org.hibernate.community.dialect.SQLiteDialect"))
-    }
-
-    @Test
-    fun `ValidateCourse should return 0 when all problems exist`() {
-        val problem1 = mockk<Problem>(relaxed = true)
-        every { problem1.name } returns "problem1"
-        val problem2 = mockk<Problem>(relaxed = true)
-        every { problem2.name } returns "problem2"
-        val lab = mockk<ScheduledLab>(relaxed = true)
-        every { lab.problems } returns mutableListOf(problem1, problem2)
-        val course = mockk<Course>(relaxed = true)
-        every { course.problemGitRepo } returns "/tmp/problems"
-        every { course.labs } returns mutableListOf(lab)
-        every { courseRepository.findByCode("CS-101") } returns course
-        every { gitService.problemExistsInRepo("/tmp/problems", "problem1") } returns true
-        every { gitService.problemExistsInRepo("/tmp/problems", "problem2") } returns true
-
-        val validateCourse = ValidateCourse(courseRepository, gitService, courseService)
-        validateCourse.courseCode = "CS-101"
-        validateCourse.cli = mockCli
-
-        val result = validateCourse.call()
-
-        assertEquals(0, result)
-        verify { mockCli.out("All problems exist in the git repo.") }
-    }
-
-    @Test
-    fun `ValidateCourse should return 1 when some problems are missing`() {
-        val problem1 = mockk<Problem>(relaxed = true)
-        every { problem1.name } returns "problem1"
-        val problem2 = mockk<Problem>(relaxed = true)
-        every { problem2.name } returns "missing_problem"
-        val lab = mockk<ScheduledLab>(relaxed = true)
-        every { lab.problems } returns mutableListOf(problem1, problem2)
-        val course = mockk<Course>(relaxed = true)
-        every { course.problemGitRepo } returns "/tmp/problems"
-        every { course.labs } returns mutableListOf(lab)
-        every { courseRepository.findByCode("CS-101") } returns course
-        every { gitService.problemExistsInRepo("/tmp/problems", "problem1") } returns true
-        every { gitService.problemExistsInRepo("/tmp/problems", "missing_problem") } returns false
-
-        val validateCourse = ValidateCourse(courseRepository, gitService, courseService)
-        validateCourse.courseCode = "CS-101"
-        validateCourse.cli = mockCli
-
-        val result = validateCourse.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err(match { it.contains("Missing problems") }) }
-    }
-
-    @Test
-    fun `ValidateCourse should return 1 when the course does not exist`() {
-        every { courseRepository.findByCode("CS-999") } returns null
-
-        val validateCourse = ValidateCourse(courseRepository, gitService, courseService)
-        validateCourse.courseCode = "CS-999"
-        validateCourse.cli = mockCli
-
-        val result = validateCourse.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err(match { it.startsWith("ERROR: Course not found: CS-999") }) }
     }
 
     // ====================================================================================
@@ -1127,12 +1029,9 @@ class CliTest {
     // ==================== ExportCourse Tests ====================
 
     private fun exportCourse(output: String): ExportCourse {
-        val yamlService = mockk<CourseYamlService>()
-        val repository = mockk<CourseRepository>()
-        every { repository.findByCode("CS-200") } returns Course(code = "CS-200", studentGitRepo = "/repos/students")
-        every { yamlService.findCoursesInRepo("/repos/students") } returns listOf(mockk())
-        every { yamlService.render(any()) } returns "sections: []\n"
-        return ExportCourse(yamlService, repository).apply {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.exportCourse("CS-200") } returns "sections: []\n"
+        return ExportCourse(cs30).apply {
             code = "CS-200"
             outputFile = output
             cli = mockCli

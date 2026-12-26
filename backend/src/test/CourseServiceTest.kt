@@ -160,66 +160,6 @@ class CourseServiceTest {
     }
 
     @Test
-    fun `findCourse should return course details when found`() {
-        // Given
-        val course = Course(
-            code = "CS-101",
-            section = 1,
-            startDate = LocalDateTime.of(2024, 9, 1, 0, 0),
-            endDate = LocalDateTime.of(2024, 12, 15, 0, 0),
-            problemGitRepo = ""
-        )
-        course.students.add("student1@test.edu")
-        every { courseRepository.findByCode("CS-101") } returns course
-
-        // When
-        val results = courseService.findCourse("CS-101")
-
-        // Then
-        Assertions.assertTrue(results.any { it.contains("CS-101") })
-        Assertions.assertTrue(results.any { it.contains("student1@test.edu") })
-    }
-
-    @Test
-    fun `findCourse should return error when not found`() {
-        // Given
-        every { courseRepository.findByCode("CS-999") } returns null
-
-        // When
-        val results = courseService.findCourse("CS-999")
-
-        // Then
-        Assertions.assertTrue(results.first().startsWith("ERROR:"))
-    }
-
-    @Test
-    fun `findStudent should return courses when student is enrolled`() {
-        // Given
-        val course1 = Course(code = "CS-101", section = 1)
-        val course2 = Course(code = "CS-102", section = 1)
-        every { courseRepository.findByStudentEmail("student@test.edu") } returns listOf(course1, course2)
-
-        // When
-        val results = courseService.findStudent("student@test.edu")
-
-        // Then
-        Assertions.assertTrue(results.any { it.contains("student@test.edu") })
-        Assertions.assertTrue(results.any { it.contains("2 course(s)") })
-    }
-
-    @Test
-    fun `findStudent should return error when no courses found`() {
-        // Given
-        every { courseRepository.findByStudentEmail("unknown@test.edu") } returns emptyList()
-
-        // When
-        val results = courseService.findStudent("unknown@test.edu")
-
-        // Then
-        Assertions.assertTrue(results.first().startsWith("ERROR:"))
-    }
-
-    @Test
     fun `removeCourse should delete course when past end date`() {
         // Given
         val course = Course(

@@ -1,5 +1,8 @@
 package com.cs30.cli
 
+import com.cs30.server.dto.AdminOperationResult
+import com.fasterxml.jackson.core.JacksonException
+
 import java.time.LocalDateTime
 import com.fasterxml.jackson.annotation.JsonFormat
 import com.cs30.server.dto.ProblemInput
@@ -173,6 +176,28 @@ class GlobalOptions {
 abstract class BaseCommand {
     @Mixin
     lateinit var cli: CliOptions
+
+    /**
+     * Runs an admin operation on the server and reports it: its messages to stdout, its errors as
+     * `ERROR:` lines to stderr. Exit code 0 when it reported no errors.
+     */
+    protected fun report(request: () -> AdminOperationResult): Int = callServer {
+        val result = request()
+        result.messages.forEach { cli.out(it) }
+        result.errors.forEach { cli.err("ERROR: $it") }
+        if (result.errors.isEmpty()) 0 else 1
+    }
+
+    /** Runs [work], turning a server that cannot be reached, refuses the token, or answers oddly into an `ERROR:` line and exit 1. */
+    protected fun callServer(work: () -> Int): Int = try {
+        work()
+    } catch (e: Cs30ApiException) {
+        cli.err("ERROR: ${e.message}")
+        1
+    } catch (e: JacksonException) {
+        cli.err(NOT_JSON_ERROR)
+        1
+    }
 }
 
 fun main(args: Array<String>) {
