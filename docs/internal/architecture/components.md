@@ -39,6 +39,9 @@ The controllers are in `backend/src/main/controller/`.
 | `ActivityController` | `/api/activity` | Receives proctoring events and commits the activity log |
 | `TaController` | `/api/ta` | TA dashboard: sections, active sessions, stats, labs, and per-student activity |
 | `LabHealthController` | `/api/admin/lab-health` | A readiness check for TAs before a lab |
+| `CourseAdminController`, `LabAdminController`, `ProblemAdminController` | `/api/admin/courses`, `/api/admin/labs`, `/api/admin/students` | The admin API every CLI command calls: courses, rosters, TAs, labs, the problem pool, lab health. Authenticated with the CLI token (`CliTokenAuthorizer`) |
+| `TaProblemController` | `/api/ta/problems/upload[-batch]` | Problem uploads from `addproblem(s)`, with the CLI token |
+| `CanvasSyncController` | `/api/admin/canvas` | What the Canvas commands read, with the CLI token |
 | `HealthController` | `/health` | Liveness for the CI deploy gate; returns `{"status":"ok"}` |
 
 ### Services
@@ -63,7 +66,7 @@ The services in `backend/src/main/service/` hold the logic.
 
 #### Other services
 
-`CourseService` and `LabService` back the CLI admin commands. `ActivityLogService` formats proctoring events as CSV rows. `DatabaseBackupService` takes a daily database backup. `LabHealthService` backs the TA readiness check. `LogoutActivityLogHook` listens for the `LogoutEvent` and commits the activity log when a session ends.
+`CourseAdminService` is what the admin API runs: it looks a course up by its code, does the work through `CourseService`, `LabService`, `GitService` and `LabHealthService`, and answers with an `AdminOperationResult`. Changes to courses sharing a course.yml run one at a time under its per-student-repo lock. `CliTokenAuthorizer` decides what a CLI token may do: the admin token anything, a TA token only its own courses. `ActivityLogService` formats proctoring events as CSV rows. `DatabaseBackupService` takes a daily database backup. `LabHealthService` backs the TA readiness check. `LogoutActivityLogHook` listens for the `LogoutEvent` and commits the activity log when a session ends.
 
 ### Config
 
@@ -95,9 +98,11 @@ It is a deterrent, not an authentication boundary: a browser cannot keep a secre
 
 Picocli. The entry point is `cli/src/main/Main.kt`. This module is what produces the shipping jar (`cs30-1.0-SNAPSHOT.jar`).
 
-The first argument decides the mode. `serve` starts the backend web server. `doctor` and the Canvas pair run on their own, without a Spring application. Anything else is treated as an admin command with the web server disabled. The admin subcommands include `addcourse`, `addstudent`, `removecourse`, `setta`, `addproblem`, `addproblems`, `removeproblem`, `updateproblemlanguage`, `cancellab`, `validatecourse`, `addta`, `removeta`, and the Canvas pair `course2canvas` and `submissions2canvas`. `addcourse` reads a course definition from YAML. The CLI shares Spring beans, models, and repositories with the backend, which is why it can be in the same jar.
+The first argument decides the mode. `serve` starts the backend web server, which is why the backend ships in this jar. `doctor` checks the local setup and needs nothing else (with `--labs` it also asks the server). Every other command is an HTTP client of the server: it has no database or repository access of its own, so it runs from any machine, and the server alone checks permissions and writes data.
 
-The Canvas commands need no database or repository access, so they run from any machine: they read the lab plan and each student's best submission from the server through `Cs30ApiClient` (`GET /api/admin/canvas/lab` and `/lab/submissions` on `CanvasSyncController`, authenticated with the CLI token), and write to Canvas through `CanvasClient`, a JDK-HTTP-client wrapper for the Canvas REST API that lives in the CLI module. On the server, `CanvasSyncService` reads the course, lab, problems, and students in one transaction and returns plain DTOs (`backend/src/main/dto/CanvasDtos.kt`); the repo path never leaves it. They only ever write to Canvas.
+`CommandRegistry.kt` lists those commands by name in one table (`COMMANDS`), which is both the dispatch and the help listing. Each command reads its local input (a file, a folder to zip), makes one call through `Cs30ApiClient` - the admin API, authenticated with the CLI token and carrying an `X-Request-Id` the server logs - and prints the `AdminOperationResult` it gets back (`BaseCommand.report`). `ApiSettings.kt` resolves the server URL, token and timeouts from the command line, the environment and `cs30.properties`.
+
+The Canvas commands also write to Canvas, through `CanvasClient`, a JDK-HTTP-client wrapper for the Canvas REST API that lives in the CLI module. On the server, `CanvasSyncService` reads the course, lab, problems, and students in one transaction and returns plain DTOs (`backend/src/main/dto/CanvasDtos.kt`); the repo path never leaves it.
 
 ## Data (`data/`)
 

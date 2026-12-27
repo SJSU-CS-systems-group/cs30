@@ -4,6 +4,8 @@ import com.cs30.server.dto.AdminOperationResult
 import com.cs30.server.dto.CanvasLabPlan
 import com.cs30.server.dto.CourseQuery
 import com.cs30.server.dto.CourseRef
+import com.cs30.server.dto.LabHealthReport
+import com.cs30.server.dto.LabRef
 import com.cs30.server.dto.StudentBestSubmission
 import com.cs30.server.dto.StudentOverrideDto
 import com.fasterxml.jackson.databind.DeserializationFeature
@@ -25,9 +27,9 @@ import java.util.UUID
 class Cs30ApiException(message: String) : RuntimeException(message)
 
 /**
- * The cs30 server as the commands that run remotely see it: the endpoints CanvasSyncController
- * and CourseAdminController expose, authenticated with the CLI token. This is the only way those commands reach cs30 - they
- * have no database or repository access of their own, so they can run from any machine.
+ * The cs30 server as the CLI's commands see it: the admin endpoints (courses, labs, the problem
+ * pool, Canvas), authenticated with the CLI token. This is the only way the commands reach cs30 -
+ * they have no database or repository access of their own, so they can run from any machine.
  *
  * Configuration is checked on first use rather than in the constructor, so a command can still
  * print its help on a machine where nothing is configured yet.
@@ -38,7 +40,7 @@ class Cs30ApiException(message: String) : RuntimeException(message)
 class Cs30ApiClient(
     private val baseUrl: String,
     private val token: String,
-    /** For the operations that can take minutes on the server, such as importing a whole course. */
+    /** For the operations that can take minutes on the server: a course import, a problem upload, a lab health check. */
     private val longRequestTimeout: Duration = DEFAULT_LONG_REQUEST_TIMEOUT,
 ) {
     val requestId: String = UUID.randomUUID().toString()
@@ -138,7 +140,7 @@ class Cs30ApiClient(
     fun applyCourseFile(yaml: String): AdminOperationResult =
         sendForResult(
             "PUT", "/api/admin/courses", emptyList(), "apply the course file",
-            body = yaml, contentType = "application/yaml", timeout = longRequestTimeout,
+            body = yaml.toByteArray(), contentType = "application/yaml", timeout = longRequestTimeout,
         )
 
     fun removeCourse(code: String): AdminOperationResult =
@@ -159,7 +161,74 @@ class Cs30ApiClient(
     fun removeTa(code: String, email: String): AdminOperationResult =
         sendForResult("DELETE", coursePath(code) + "/tas", listOf("email" to email), "remove TA $email from $code")
 
+    /** Adds or updates the lab in a lab file; the server reads the course from it. */
+    fun addLab(yaml: String): AdminOperationResult =
+        sendForResult(
+            "PUT", "/api/admin/labs", emptyList(), "apply the lab file",
+            body = yaml.toByteArray(), contentType = "application/yaml",
+        )
+
+    fun cancelLab(code: String, lab: Int): AdminOperationResult =
+        sendForResult("DELETE", labPath(code, lab), emptyList(), "cancel lab $lab of $code")
+
+    fun updateProblemLanguage(code: String, lab: Int, problem: String, language: String): AdminOperationResult =
+        sendForResult(
+            "PATCH", labPath(code, lab) + "/problems/${segment(problem)}/language", listOf("language" to language),
+            "change the language of $problem in lab $lab of $code",
+        )
+
+    /** Deletes a problem from the problem pool the course uses. */
+    fun removeProblem(code: String, problem: String): AdminOperationResult =
+        sendForResult("DELETE", coursePath(code) + "/problems/${segment(problem)}", emptyList(), "remove problem $problem")
+
+    /** The labs a health check covers: all of [code]'s, or with none every lab still to come that this token may see. */
+    fun labsToCheck(code: String?): List<LabRef> =
+        mapper.readValue(get("/api/admin/labs", listOfNotNull(code?.let { "code" to it }), "list the labs to check"))
+
+    /** One lab's health. Slow - every problem is graded by the judge - so it gets the long timeout. */
+    fun checkLab(code: String, lab: Int): LabHealthReport =
+        mapper.readValue(
+            send("GET", labPath(code, lab) + "/health", emptyList(), "check lab $lab of $code", timeout = longRequestTimeout)
+        )
+
+    /** Uploads one problem as a ZIP holding its folder. Returns the problem's name as the server read it. */
+    fun uploadProblem(code: String, zip: ByteArray, fileName: String): String {
+        val answer = upload("/api/ta/problems/upload", code, zip, fileName, "upload $fileName to $code")
+        return mapper.readTree(answer)?.get("problemName")?.asText() ?: fileName
+    }
+
+    /** Uploads several problems as one ZIP of their folders. Returns the names the server added. */
+    fun uploadProblems(code: String, zip: ByteArray): List<String> {
+        val answer = upload("/api/ta/problems/upload-batch", code, zip, "problems.zip", "upload problems to $code")
+        return mapper.readTree(answer)?.get("problemNames")?.map { it.asText() }.orEmpty()
+    }
+
+    /** POSTs [zip] as the `file` part of a multipart form, with the course code beside it. */
+    private fun upload(path: String, code: String, zip: ByteArray, fileName: String, describe: String): String {
+        val boundary = "cs30-" + UUID.randomUUID()
+        val form = java.io.ByteArrayOutputStream().apply {
+            fun line(text: String = "") = write("$text\r\n".toByteArray())
+            line("--$boundary")
+            line("Content-Disposition: form-data; name=\"courseCode\"")
+            line()
+            line(code)
+            line("--$boundary")
+            line("Content-Disposition: form-data; name=\"file\"; filename=\"${fileName.replace("\"", "")}\"")
+            line("Content-Type: application/zip")
+            line()
+            write(zip)
+            line()
+            line("--$boundary--")
+        }.toByteArray()
+        return send(
+            "POST", path, emptyList(), describe,
+            body = form, contentType = "multipart/form-data; boundary=$boundary", timeout = longRequestTimeout,
+        )
+    }
+
     private fun coursePath(code: String) = "/api/admin/courses/${segment(code)}"
+
+    private fun labPath(code: String, lab: Int) = coursePath(code) + "/labs/$lab"
 
     /** The `message` field of a success body. Not JSON at all throws, like every other response. */
     private fun serverMessage(body: String): String =
@@ -196,7 +265,7 @@ class Cs30ApiClient(
         path: String,
         query: List<Pair<String, String>>,
         describe: String,
-        body: String? = null,
+        body: ByteArray? = null,
         contentType: String? = null,
         timeout: Duration = REQUEST_TIMEOUT,
     ): AdminOperationResult {
@@ -226,10 +295,13 @@ class Cs30ApiClient(
         query: List<Pair<String, String>>,
         describe: String,
         accept: String = "application/json",
+        body: ByteArray? = null,
+        contentType: String? = null,
+        timeout: Duration = REQUEST_TIMEOUT,
     ): String {
-        val (status, body) = exchange(method, path, query, describe, accept)
-        if (status in 200..299) return body
-        throw failure(status, body, describe)
+        val (status, answer) = exchange(method, path, query, describe, accept, body, contentType, timeout)
+        if (status in 200..299) return answer
+        throw failure(status, answer, describe)
     }
 
     /** One request, answered with its status and body; only a request that gets no answer throws. */
@@ -239,7 +311,7 @@ class Cs30ApiClient(
         query: List<Pair<String, String>>,
         describe: String,
         accept: String,
-        body: String? = null,
+        body: ByteArray? = null,
         contentType: String? = null,
         timeout: Duration = REQUEST_TIMEOUT,
     ): Pair<Int, String> {
@@ -253,7 +325,7 @@ class Cs30ApiClient(
             .header("X-Request-Id", requestId)
             .apply { contentType?.let { header("Content-Type", it) } }
             .timeout(timeout)
-            .method(method, body?.let { HttpRequest.BodyPublishers.ofString(it) } ?: HttpRequest.BodyPublishers.noBody())
+            .method(method, body?.let { HttpRequest.BodyPublishers.ofByteArray(it) } ?: HttpRequest.BodyPublishers.noBody())
             .build()
 
         val response = try {
@@ -284,9 +356,22 @@ class Cs30ApiClient(
                 401 -> "the server rejected the CLI token: ${error ?: "HTTP 401"}"
                 403, 404 -> error ?: "$describe failed: HTTP $status"
                 else -> "$describe failed: HTTP $status" +
-                    (error ?: body.take(300).takeIf { it.isNotBlank() })?.let { ": $it" }.orEmpty()
+                    (error ?: readable(body).take(300).takeIf { it.isNotBlank() })?.let { ": $it" }.orEmpty()
             }
         )
+    }
+
+    /**
+     * [body] fit to print: an error page (a proxy's, or Tomcat's for a request it refused before any
+     * endpoint saw it) as its title, or failing that its text without the markup.
+     */
+    private fun readable(body: String): String {
+        if (!body.trimStart().startsWith("<")) return body
+        Regex("<title>(.*?)</title>", RegexOption.IGNORE_CASE).find(body)?.let { return it.groupValues[1].trim() }
+        return body.replace(Regex("<style.*?</style>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(Regex("<[^>]*>"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
     }
 
     /** [value] as one URL path segment: a course code is written into the path. */

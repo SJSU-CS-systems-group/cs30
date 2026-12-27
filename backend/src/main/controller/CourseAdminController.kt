@@ -1,14 +1,11 @@
 package com.cs30.server.controller
 
 import com.cs30.server.dto.AdminOperationResult
-import com.cs30.server.dto.AdminOutcome
-import com.cs30.server.models.CliToken
 import com.cs30.server.models.CliTokenRole
 import com.cs30.server.service.CliTokenAccess
 import com.cs30.server.service.CliTokenAuthorizer
 import com.cs30.server.service.CourseAdminService
 import org.slf4j.LoggerFactory
-import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.DeleteMapping
@@ -48,8 +45,8 @@ class CourseAdminController(
     fun findCourse(
         @PathVariable code: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
-        @RequestHeader(REQUEST_ID, required = false) requestId: String?,
-    ): ResponseEntity<Any> = forCourse(authHeader, code) { token ->
+        @RequestHeader(REQUEST_ID_HEADER, required = false) requestId: String?,
+    ): ResponseEntity<Any> = authorizer.forCourse(authHeader, code) { token ->
         log.info("[course-admin] {} ({}) read {} [request {}]", token.email, token.role, code, requestId)
         courseAdminService.findCourse(code).toResponse()
     }
@@ -59,7 +56,7 @@ class CourseAdminController(
     fun findStudent(
         @RequestParam email: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
-        @RequestHeader(REQUEST_ID, required = false) requestId: String?,
+        @RequestHeader(REQUEST_ID_HEADER, required = false) requestId: String?,
     ): ResponseEntity<Any> {
         val token = when (val access = authorizer.authorize(authHeader)) {
             is CliTokenAccess.Denied -> return access.response
@@ -75,8 +72,8 @@ class CourseAdminController(
     fun exportCourse(
         @PathVariable code: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
-        @RequestHeader(REQUEST_ID, required = false) requestId: String?,
-    ): ResponseEntity<Any> = forCourse(authHeader, code) { token ->
+        @RequestHeader(REQUEST_ID_HEADER, required = false) requestId: String?,
+    ): ResponseEntity<Any> = authorizer.forCourse(authHeader, code) { token ->
         log.info("[course-admin] {} ({}) exported {} [request {}]", token.email, token.role, code, requestId)
         val yaml = courseAdminService.exportCourse(code)
             ?: return@forCourse AdminOperationResult.notFound("Course not found: $code").toResponse()
@@ -87,8 +84,8 @@ class CourseAdminController(
     fun validateCourse(
         @PathVariable code: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
-        @RequestHeader(REQUEST_ID, required = false) requestId: String?,
-    ): ResponseEntity<Any> = forCourse(authHeader, code) { token ->
+        @RequestHeader(REQUEST_ID_HEADER, required = false) requestId: String?,
+    ): ResponseEntity<Any> = authorizer.forCourse(authHeader, code) { token ->
         log.info("[course-admin] {} ({}) validated {} [request {}]", token.email, token.role, code, requestId)
         courseAdminService.validateCourse(code).toResponse()
     }
@@ -98,20 +95,20 @@ class CourseAdminController(
     fun applyCourseFile(
         @RequestBody(required = false) yaml: String?,
         @RequestHeader("Authorization", required = false) authHeader: String?,
-        @RequestHeader(REQUEST_ID, required = false) requestId: String?,
-    ): ResponseEntity<Any> = forAdmin(authHeader) { token ->
+        @RequestHeader(REQUEST_ID_HEADER, required = false) requestId: String?,
+    ): ResponseEntity<Any> = authorizer.forAdmin(authHeader) { token ->
         log.info("[course-admin] {} applying a course file [request {}]", token.email, requestId)
         if (yaml.isNullOrBlank()) return@forAdmin AdminOperationResult.invalid("The course file is empty").toResponse()
-        courseAdminService.applyCourseFile(yaml).logged("applied a course file", token, requestId).toResponse()
+        courseAdminService.applyCourseFile(yaml).logged(log, "applied a course file", token, requestId).toResponse()
     }
 
     @DeleteMapping("/courses/{code}")
     fun removeCourse(
         @PathVariable code: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
-        @RequestHeader(REQUEST_ID, required = false) requestId: String?,
-    ): ResponseEntity<Any> = forAdmin(authHeader) { token ->
-        courseAdminService.removeCourse(code).logged("removed $code", token, requestId).toResponse()
+        @RequestHeader(REQUEST_ID_HEADER, required = false) requestId: String?,
+    ): ResponseEntity<Any> = authorizer.forAdmin(authHeader) { token ->
+        courseAdminService.removeCourse(code).logged(log, "removed $code", token, requestId).toResponse()
     }
 
     /** [endDate] is `yyyy-MM-dd`, a date where the course is taught. */
@@ -120,14 +117,14 @@ class CourseAdminController(
         @PathVariable code: String,
         @RequestParam endDate: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
-        @RequestHeader(REQUEST_ID, required = false) requestId: String?,
-    ): ResponseEntity<Any> = forAdmin(authHeader) { token ->
+        @RequestHeader(REQUEST_ID_HEADER, required = false) requestId: String?,
+    ): ResponseEntity<Any> = authorizer.forAdmin(authHeader) { token ->
         val date = try {
             LocalDate.parse(endDate)
         } catch (e: DateTimeParseException) {
             return@forAdmin AdminOperationResult.invalid("Invalid date: $endDate (expected yyyy-MM-dd)").toResponse()
         }
-        courseAdminService.changeEndDate(code, date).logged("set the end date of $code to $date", token, requestId).toResponse()
+        courseAdminService.changeEndDate(code, date).logged(log, "set the end date of $code to $date", token, requestId).toResponse()
     }
 
     @PostMapping("/courses/{code}/students")
@@ -135,9 +132,9 @@ class CourseAdminController(
         @PathVariable code: String,
         @RequestParam email: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
-        @RequestHeader(REQUEST_ID, required = false) requestId: String?,
-    ): ResponseEntity<Any> = forAdmin(authHeader) { token ->
-        courseAdminService.addStudent(code, email).logged("added student $email to $code", token, requestId).toResponse()
+        @RequestHeader(REQUEST_ID_HEADER, required = false) requestId: String?,
+    ): ResponseEntity<Any> = authorizer.forAdmin(authHeader) { token ->
+        courseAdminService.addStudent(code, email).logged(log, "added student $email to $code", token, requestId).toResponse()
     }
 
     @DeleteMapping("/courses/{code}/students")
@@ -145,9 +142,9 @@ class CourseAdminController(
         @PathVariable code: String,
         @RequestParam email: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
-        @RequestHeader(REQUEST_ID, required = false) requestId: String?,
-    ): ResponseEntity<Any> = forAdmin(authHeader) { token ->
-        courseAdminService.removeStudent(code, email).logged("removed student $email from $code", token, requestId).toResponse()
+        @RequestHeader(REQUEST_ID_HEADER, required = false) requestId: String?,
+    ): ResponseEntity<Any> = authorizer.forAdmin(authHeader) { token ->
+        courseAdminService.removeStudent(code, email).logged(log, "removed student $email from $code", token, requestId).toResponse()
     }
 
     @PostMapping("/courses/{code}/tas")
@@ -155,9 +152,9 @@ class CourseAdminController(
         @PathVariable code: String,
         @RequestParam email: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
-        @RequestHeader(REQUEST_ID, required = false) requestId: String?,
-    ): ResponseEntity<Any> = forAdmin(authHeader) { token ->
-        courseAdminService.addTa(code, email).logged("added TA $email to $code", token, requestId).toResponse()
+        @RequestHeader(REQUEST_ID_HEADER, required = false) requestId: String?,
+    ): ResponseEntity<Any> = authorizer.forAdmin(authHeader) { token ->
+        courseAdminService.addTa(code, email).logged(log, "added TA $email to $code", token, requestId).toResponse()
     }
 
     @DeleteMapping("/courses/{code}/tas")
@@ -165,49 +162,12 @@ class CourseAdminController(
         @PathVariable code: String,
         @RequestParam email: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
-        @RequestHeader(REQUEST_ID, required = false) requestId: String?,
-    ): ResponseEntity<Any> = forAdmin(authHeader) { token ->
-        courseAdminService.removeTa(code, email).logged("removed TA $email from $code", token, requestId).toResponse()
-    }
-
-    /** Runs [work] only for the admin token; otherwise answers with the refusal. */
-    private inline fun forAdmin(authHeader: String?, work: (CliToken) -> ResponseEntity<Any>): ResponseEntity<Any> =
-        when (val access = authorizer.authorizeAdmin(authHeader)) {
-            is CliTokenAccess.Denied -> access.response
-            is CliTokenAccess.Granted -> work(access.token)
-        }
-
-    /** Logs what a change did - including when it changed nothing or was refused - and passes it on. */
-    private fun AdminOperationResult.logged(action: String, token: CliToken, requestId: String?): AdminOperationResult {
-        log.info(
-            "[course-admin] {} {}: {} (changed={}) [request {}]",
-            token.email, action, outcome, changed, requestId,
-        )
-        return this
-    }
-
-    /** Runs [work] when the token may act on the course with this [code]; otherwise answers with the refusal. */
-    private inline fun forCourse(
-        authHeader: String?,
-        code: String,
-        work: (CliToken) -> ResponseEntity<Any>,
-    ): ResponseEntity<Any> = when (val access = authorizer.authorizeCourse(authHeader, code)) {
-        is CliTokenAccess.Denied -> access.response
-        is CliTokenAccess.Granted -> work(access.token)
-    }
-
-    private fun AdminOperationResult.toResponse(): ResponseEntity<Any> {
-        val status = when (outcome) {
-            AdminOutcome.DONE -> HttpStatus.OK
-            AdminOutcome.NOT_FOUND -> HttpStatus.NOT_FOUND
-            AdminOutcome.REFUSED -> HttpStatus.CONFLICT
-            AdminOutcome.INVALID -> HttpStatus.BAD_REQUEST
-        }
-        return ResponseEntity.status(status).body(this)
+        @RequestHeader(REQUEST_ID_HEADER, required = false) requestId: String?,
+    ): ResponseEntity<Any> = authorizer.forAdmin(authHeader) { token ->
+        courseAdminService.removeTa(code, email).logged(log, "removed TA $email from $code", token, requestId).toResponse()
     }
 
     private companion object {
-        const val REQUEST_ID = "X-Request-Id"
         val YAML: MediaType = MediaType("text", "yaml")
     }
 }

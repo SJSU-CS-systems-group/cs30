@@ -2,18 +2,25 @@ package com.cs30.server.service
 
 import com.cs30.server.dto.AdminOperationResult
 import com.cs30.server.dto.AdminOutcome
+import com.cs30.server.dto.LabFileInput
+import com.cs30.server.dto.LabHealthReport
+import com.cs30.server.dto.LabRef
 import com.cs30.server.models.Course
+import com.cs30.server.models.Problem
+import com.cs30.server.models.ScheduledLab
 import com.cs30.server.repository.CourseRepository
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * Course administration as the admin endpoints offer it: each operation looks the course up by
+ * Course, roster, lab and problem-pool administration as the admin endpoints offer it: each operation looks the course up by
  * its code, does the work through the services that own it, and answers with an
  * [AdminOperationResult] for any client to show. Knows nothing of HTTP or of who is asking -
  * CourseAdminController checks that first - except where the answer itself depends on it
@@ -29,6 +36,8 @@ open class CourseAdminService(
     private val courseYamlService: CourseYamlService,
     private val gitService: GitService,
     private val appTimeZoneService: AppTimeZoneService,
+    private val labService: LabService,
+    private val labHealthService: LabHealthService,
 ) {
     private val log = LoggerFactory.getLogger(CourseAdminService::class.java)
 
@@ -158,6 +167,78 @@ open class CourseAdminService(
     open fun removeTa(code: String, email: String): AdminOperationResult =
         changeCourse(code) { courseService.removeTA(code, email) }
 
+    /**
+     * Adds the lab in a lab file to its course, or updates the lab with that number: its times, and
+     * its problems to exactly the file's. Times are where the course is taught; a problem with no
+     * language takes the course's.
+     */
+    open fun addLab(input: LabFileInput): AdminOperationResult = changeCourse(input.code) {
+        val language = courseRepository.findByCode(input.code)?.language.orEmpty()
+        val lab = ScheduledLab(
+            labNumber = input.labNumber,
+            startDateTime = appTimeZoneService.toUtc(input.startDateTime),
+            endDateTime = appTimeZoneService.toUtc(input.endDateTime),
+        )
+        input.problems.forEach {
+            lab.addProblem(Problem(name = it.name, language = it.language?.takeIf(String::isNotBlank) ?: language, note = it.note))
+        }
+        courseService.addLab(input.code, lab)
+    }
+
+    /** Removes a lab and its problems from the course. The problem pool is not touched. */
+    open fun cancelLab(code: String, labNumber: Int): AdminOperationResult = changeCourse(code) {
+        val course = courseRepository.findByCode(code) ?: return@changeCourse courseNotFoundChange(code)
+        labService.cancelLab(course, labNumber)
+    }
+
+    open fun updateProblemLanguage(code: String, labNumber: Int, problemName: String, language: String): AdminOperationResult =
+        changeCourse(code) {
+            val course = courseRepository.findByCode(code) ?: return@changeCourse courseNotFoundChange(code)
+            labService.updateProblemLanguage(course, labNumber, problemName, language)
+        }
+
+    /**
+     * Deletes a problem from the course's problem pool, which every course sharing that pool uses.
+     * A problem the pool does not have is no change. Labs that list the problem keep listing it.
+     */
+    open fun removeProblem(code: String, problemName: String): AdminOperationResult {
+        val course = courseRepository.findByCode(code) ?: return courseNotFound(code)
+        val pool = course.problemGitRepo
+        if (pool.isBlank()) return AdminOperationResult(errors = listOf("$code does not have a problem git repository configured"))
+        // The name becomes a path in the pool: one folder name, nothing that climbs out of it.
+        if (problemName.isBlank() || problemName.contains('/') || problemName.contains('\\') || problemName.startsWith(".")) {
+            return AdminOperationResult.invalid("Not a problem name: $problemName")
+        }
+        return if (gitService.removeProblemFromRepo(pool, problemName)) {
+            AdminOperationResult(messages = listOf("Removed problem '$problemName' from $pool"), changed = true)
+        } else {
+            AdminOperationResult(messages = listOf("Problem '$problemName' is not in $pool"))
+        }
+    }
+
+    /**
+     * The labs a health check covers, in the order it reports them: every lab of the course with
+     * this [code], or, with none, every lab that has not started yet - in all courses, or for a TA
+     * ([taEmail]) in the TA's own. Null when there is no course with that code.
+     */
+    @Transactional(readOnly = true)
+    open fun labsToCheck(code: String?, taEmail: String? = null, now: LocalDateTime = LocalDateTime.now(ZoneOffset.UTC)): List<LabRef>? {
+        val courses = when {
+            code != null -> listOf(courseRepository.findByCode(code) ?: return null)
+            taEmail != null -> courseRepository.findByTaEmail(taEmail)
+            else -> courseRepository.findAll()
+        }
+        return courses.flatMap { course -> course.labs.map { LabRef(course.code, course.section, it.labNumber, it.startDateTime) } }
+            .filter { code != null || it.startDateTime.isAfter(now) }
+            .sortedWith(compareBy({ it.code }, { it.section }, { it.labNumber }))
+    }
+
+    /** One lab's health (see [LabHealthService]); null when there is no course with that code. */
+    open fun checkLab(code: String, labNumber: Int): LabHealthReport? {
+        val course = courseRepository.findByCode(code) ?: return null
+        return labHealthService.checkLab(course.id, labNumber)
+    }
+
     /** Runs [change] to the course with this [code] while holding its course.yml lock. */
     private fun changeCourse(code: String, change: () -> CourseChange): AdminOperationResult {
         val repo = courseRepository.findByCode(code)?.studentGitRepo
@@ -180,6 +261,9 @@ open class CourseAdminService(
         is CourseChange.NotFound -> AdminOperationResult(errors = lines, outcome = AdminOutcome.NOT_FOUND)
         is CourseChange.Refused -> AdminOperationResult(errors = lines, outcome = AdminOutcome.REFUSED)
     }
+
+    private fun courseNotFoundChange(code: String) =
+        CourseChange.NotFound("Course not found: $code${courseService.currentOrFutureCoursesSuffix()}")
 
     private fun courseNotFound(code: String) =
         AdminOperationResult.notFound("Course not found: $code${courseService.currentOrFutureCoursesSuffix()}")

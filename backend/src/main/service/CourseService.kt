@@ -359,9 +359,8 @@ class CourseService(
     }
 
     @Transactional
-    open fun addLab(code: String, lab: ScheduledLab): String {
-        val course = courseRepository.findByCode(code)
-            ?: return "ERROR: Course not found: $code${currentOrFutureCoursesSuffix()}"
+    open fun addLab(code: String, lab: ScheduledLab): CourseChange {
+        val course = courseRepository.findByCode(code) ?: return courseNotFound(code)
         // Check if lab with this number already exists
         val existingLab = course.labs.find { it.labNumber == lab.labNumber }
         if (existingLab != null) {
@@ -392,13 +391,13 @@ class CourseService(
 
             courseRepository.save(course)
             courseYamlSync.requestSync(course)
-            return "Updated Lab ${lab.labNumber} in $code with ${lab.problems.size} problem(s)"
+            return CourseChange.Changed("Updated Lab ${lab.labNumber} in $code with ${lab.problems.size} problem(s)")
         } else {
             // Add new lab
             course.addLab(lab)
             courseRepository.save(course)
             courseYamlSync.requestSync(course)
-            return "Added Lab ${lab.labNumber} to $code with ${lab.problems.size} problem(s)"
+            return CourseChange.Changed("Added Lab ${lab.labNumber} to $code with ${lab.problems.size} problem(s)")
         }
     }
 }

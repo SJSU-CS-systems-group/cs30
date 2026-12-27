@@ -1,34 +1,19 @@
 package cli
 
-import com.cs30.cli.AddCourse
-import com.cs30.cli.AddOverride
-import com.cs30.cli.AddStudent
-import com.cs30.cli.AddTA
-import com.cs30.cli.ChangeEndDate
-import com.cs30.cli.Course2Canvas
-import com.cs30.cli.ExportCourse
-import com.cs30.cli.FindCourse
-import com.cs30.cli.FindStudent
 import com.cs30.cli.GlobalOptions
 import com.cs30.cli.LONG_REQUEST_TIMEOUT_KEY
-import com.cs30.cli.ListOverrides
-import com.cs30.cli.REMOTE_COMMANDS
-import com.cs30.cli.RemoteSettings
-import com.cs30.cli.RemoveCourse
-import com.cs30.cli.RemoveOverride
-import com.cs30.cli.RemoveStudent
-import com.cs30.cli.RemoveTA
-import com.cs30.cli.Submissions2Canvas
-import com.cs30.cli.ValidateCourse
+import com.cs30.cli.ApiClients
+import com.cs30.cli.ApiSettings
+import com.cs30.cli.COMMANDS
 import com.cs30.cli.readConfigFiles
-import com.cs30.cli.remoteCommand
-import com.cs30.cli.remoteSettings
+import com.cs30.cli.apiSettings
 import com.cs30.cli.resolvePlaceholders
+import com.cs30.cli.topLevelCommandLine
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import picocli.CommandLine.Command
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.time.Duration
@@ -37,7 +22,7 @@ import java.time.Duration
  * How the Canvas commands find their settings without the Spring application: the same places,
  * in the same order of precedence, as the commands that still have one.
  */
-class RemoteSettingsTest {
+class ApiSettingsTest {
 
     @TempDir
     lateinit var dir: File
@@ -62,20 +47,20 @@ class RemoteSettingsTest {
     fun `the command line wins over the environment, which wins over the file`() {
         val flags = GlobalOptions().apply { server = "https://flag"; token = "flag-token" }
         assertEquals(
-            RemoteSettings("https://flag", "flag-token", "https://canvas-env", "canvas-env-token"),
-            remoteSettings(flags, environment, file),
+            ApiSettings("https://flag", "flag-token", "https://canvas-env", "canvas-env-token"),
+            apiSettings(flags, environment, file),
         )
         assertEquals(
-            RemoteSettings("https://env", "env-token", "https://canvas-env", "canvas-env-token"),
-            remoteSettings(GlobalOptions(), environment, file),
+            ApiSettings("https://env", "env-token", "https://canvas-env", "canvas-env-token"),
+            apiSettings(GlobalOptions(), environment, file),
         )
         assertEquals(
-            RemoteSettings("https://file", "file-token", "https://canvas-file", "canvas-file-token"),
-            remoteSettings(GlobalOptions(), { null }, file),
+            ApiSettings("https://file", "file-token", "https://canvas-file", "canvas-file-token"),
+            apiSettings(GlobalOptions(), { null }, file),
         )
         assertEquals(
-            RemoteSettings("", "", "", ""),
-            remoteSettings(GlobalOptions(), { null }, emptyMap()),
+            ApiSettings("", "", "", ""),
+            apiSettings(GlobalOptions(), { null }, emptyMap()),
             "nothing configured is empty strings, which the clients report when first used",
         )
     }
@@ -83,7 +68,7 @@ class RemoteSettingsTest {
     @Test
     fun `a blank value does not shadow the next source`() {
         val blank = env("CS30_BACKEND_URL" to "", "CS30_ADMIN_TOKEN" to " ")
-        val settings = remoteSettings(GlobalOptions().apply { server = "" }, blank, file)
+        val settings = apiSettings(GlobalOptions().apply { server = "" }, blank, file)
         assertEquals("https://file", settings.serverUrl)
         assertEquals("file-token", settings.token)
     }
@@ -96,7 +81,7 @@ class RemoteSettingsTest {
             "cs30.backend.url" to "\${MISSING}",
             "cs30.cli.token" to "plain",
         )
-        val settings = remoteSettings(GlobalOptions(), env("CANVAS_TOKEN" to "12~abc"), withPlaceholders)
+        val settings = apiSettings(GlobalOptions(), env("CANVAS_TOKEN" to "12~abc"), withPlaceholders)
         assertEquals("12~abc", settings.canvasToken)
         assertEquals("https://sjsu.instructure.com", settings.canvasUrl, "the default applies when the variable is unset")
         assertEquals("", settings.serverUrl, "no default and no variable is empty")
@@ -132,42 +117,38 @@ class RemoteSettingsTest {
     }
 
     @Test
-    fun `the Canvas, override, course and roster commands run remotely`() {
+    fun `every command but serve and doctor is in the registry, and builds the right command`() {
         assertEquals(
             setOf(
+                "addcourse", "changeenddate", "removecourse", "findcourse", "exportcourse", "validatecourse",
+                "addstudent", "removestudent", "findstudent", "addta", "setta", "removeta",
+                "addlab", "cancellab", "updateproblemlanguage", "addproblem", "addproblems", "removeproblem",
                 "course2canvas", "submissions2canvas", "addoverride", "removeoverride", "listoverrides",
-                "findcourse", "findstudent", "exportcourse", "validatecourse",
-                "addcourse", "removecourse", "changeenddate", "addstudent", "removestudent", "addta", "setta", "removeta",
             ),
-            REMOTE_COMMANDS,
+            COMMANDS.keys,
         )
 
-        val settings = RemoteSettings("", "", "", "")
-        assertTrue(remoteCommand("course2canvas", settings) is Course2Canvas)
-        assertTrue(remoteCommand("submissions2canvas", settings) is Submissions2Canvas)
-        assertTrue(remoteCommand("addoverride", settings) is AddOverride)
-        assertTrue(remoteCommand("removeoverride", settings) is RemoveOverride)
-        assertTrue(remoteCommand("listoverrides", settings) is ListOverrides)
-        assertTrue(remoteCommand("findcourse", settings) is FindCourse)
-        assertTrue(remoteCommand("findstudent", settings) is FindStudent)
-        assertTrue(remoteCommand("exportcourse", settings) is ExportCourse)
-        assertTrue(remoteCommand("validatecourse", settings) is ValidateCourse)
-        assertTrue(remoteCommand("addcourse", settings) is AddCourse)
-        assertTrue(remoteCommand("removecourse", settings) is RemoveCourse)
-        assertTrue(remoteCommand("changeenddate", settings) is ChangeEndDate)
-        assertTrue(remoteCommand("addstudent", settings) is AddStudent)
-        assertTrue(remoteCommand("removestudent", settings) is RemoveStudent)
-        assertTrue(remoteCommand("addta", settings) is AddTA)
-        assertTrue(remoteCommand("setta", settings) is AddTA)
-        assertTrue(remoteCommand("removeta", settings) is RemoveTA)
-        // Everything else still needs the database, and so the Spring application, until #292 moves it.
-        assertThrows(IllegalArgumentException::class.java) { remoteCommand("addlab", settings) }
+        val clients = ApiClients(ApiSettings("", "", "", ""))
+        // Each name builds a command whose own @Command answers to that name (setta as AddTA's alias).
+        COMMANDS.forEach { (name, build) ->
+            val command = build(clients)
+            val annotation = command::class.java.getAnnotation(Command::class.java)
+            assertTrue(name == annotation.name || name in annotation.aliases, "$name built ${command::class.simpleName}")
+        }
+    }
+
+    @Test
+    fun `the help lists every command once, with serve and doctor`() {
+        val listed = topLevelCommandLine().subcommands.keys
+
+        assertTrue(listed.containsAll(COMMANDS.keys), listed.toString())
+        assertTrue(listed.containsAll(setOf("serve", "doctor")), listed.toString())
     }
 
     @Test
     fun `the long request timeout comes from the config, and falls back to ten minutes`() {
         fun timeout(value: String?) =
-            remoteSettings(GlobalOptions(), { null }, listOfNotNull(value?.let { LONG_REQUEST_TIMEOUT_KEY to it }).toMap())
+            apiSettings(GlobalOptions(), { null }, listOfNotNull(value?.let { LONG_REQUEST_TIMEOUT_KEY to it }).toMap())
                 .longRequestTimeout
 
         assertEquals(Duration.ofSeconds(900), timeout("900"))

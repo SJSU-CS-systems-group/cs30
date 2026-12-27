@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test
 
 /**
  * Same coverage as the old manual-parsing-loop version of this test, just against the current
- * picocli-based GlobalOptions/parseGlobalOptions mechanism (main() reads --token/--db-* off
+ * picocli-based GlobalOptions/parseGlobalOptions mechanism (main() reads --token/--server off
  * `global` after this call, rather than out of a returned props map).
  */
 class MainArgsParsingTest {
@@ -71,22 +71,15 @@ class MainArgsParsingTest {
     }
 
     @Test
-    fun `db flags and token flag together dont interfere with each other`() {
+    fun `the database options are gone, so they reach the command, which rejects them`() {
+        // No command opens the database any more; an old script passing --db-url should fail
+        // loudly rather than have the option silently dropped.
         val global = GlobalOptions()
         val cliArgs = parseGlobalOptions(
             global,
-            arrayOf(
-                "addcourse", "--course-file", "course.yml",
-                "--db-url", "jdbc:postgresql://localhost:5432/cs30db",
-                "--db-user", "cs30",
-                "--db-pass", "secret",
-                "--token", "abc123",
-            )
+            arrayOf("addcourse", "--course-file", "course.yml", "--db-url", "jdbc:postgresql://x/cs30db", "--token", "abc123")
         )
-        assertEquals("jdbc:postgresql://localhost:5432/cs30db", global.dbUrl)
-        assertEquals("cs30", global.dbUser)
-        assertEquals("secret", global.dbPass)
         assertEquals("abc123", global.token)
-        assertEquals(listOf("addcourse", "--course-file", "course.yml"), cliArgs)
+        assertEquals(listOf("addcourse", "--course-file", "course.yml", "--db-url", "jdbc:postgresql://x/cs30db"), cliArgs)
     }
 }

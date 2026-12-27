@@ -1,37 +1,27 @@
 package com.cs30.cli
 
-import com.cs30.server.repository.CourseRepository
-import com.cs30.server.service.CourseService
-import com.cs30.server.service.GitService
-import com.cs30.server.service.LabService
-import org.springframework.beans.factory.annotation.Value
-import org.springframework.core.io.ByteArrayResource
-import org.springframework.core.io.FileSystemResource
-import org.springframework.http.HttpEntity
-import org.springframework.http.HttpHeaders
-import org.springframework.http.MediaType
-import org.springframework.stereotype.Component
-import org.springframework.util.LinkedMultiValueMap
-import org.springframework.web.client.HttpStatusCodeException
-import org.springframework.web.client.RestTemplate
 import picocli.CommandLine.Command
 import picocli.CommandLine.Option
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.Callable
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Add a single problem to the problem pool by uploading a ZIP via the backend API.
- * The server handles extraction, HTML conversion, and git commit under its own permissions.
+ * Add one problem to the course's problem pool by uploading it. The server renders its statement
+ * and commits it, all or nothing.
  */
-@Command(name = "addproblem", description = ["Add a single problem to the problem pool"])
-@Component
-@org.springframework.context.annotation.Scope("prototype")
-class AddProblem(
-    @Value("\${cs30.backend.url:}") private val backendUrl: String,
-    @Value("\${cs30.cli.token:}") private val cliToken: String,
-) : BaseCommand(), Callable<Int> {
+@Command(name = AddProblem.NAME, description = ["Add a single problem to the problem pool"])
+class AddProblem() : BaseCommand(), Callable<Int> {
+
+    /** See Course2Canvas: set by main() or by tests, absent only in the help listing. */
+    lateinit var cs30: Cs30ApiClient
+
+    constructor(cs30: Cs30ApiClient) : this() {
+        this.cs30 = cs30
+    }
 
     @Option(names = ["--problem-zip"], description = ["Path to the problem ZIP file"], required = true)
     var problemZip: String = ""
@@ -40,60 +30,42 @@ class AddProblem(
     var courseCode: String = ""
 
     override fun call(): Int {
-        val zipFile = java.io.File(problemZip)
-        if (!zipFile.exists() || !zipFile.isFile) {
+        val zipFile = File(problemZip)
+        if (!zipFile.isFile) {
             cli.err("ERROR: ZIP file not found: $problemZip")
             return 1
         }
-
-        cli.out("Uploading '${zipFile.name}' to $courseCode...")
-
-        return try {
-            val headers = HttpHeaders().apply {
-                contentType = MediaType.MULTIPART_FORM_DATA
-                accept = listOf(MediaType.APPLICATION_JSON)
-                set("Authorization", "Bearer $cliToken")
-            }
-            val body = LinkedMultiValueMap<String, Any>().apply {
-                add("file", FileSystemResource(zipFile))
-                add("courseCode", courseCode)
-            }
-            val response = RestTemplate().postForObject(
-                "$backendUrl/api/ta/problems/upload",
-                HttpEntity(body, headers),
-                Map::class.java,
-            )
-            cli.out("Problem '${response?.get("problemName")}' uploaded successfully!")
-            0
-        } catch (e: HttpStatusCodeException) {
-            val msg = try {
-                @Suppress("UNCHECKED_CAST")
-                val parsed = com.fasterxml.jackson.databind.ObjectMapper()
-                    .readValue(e.responseBodyAsString, Map::class.java) as Map<String, Any?>
-                parsed["error"] as? String ?: "HTTP ${e.statusCode.value()}"
-            } catch (_: Exception) {
-                "HTTP ${e.statusCode.value()}"
-            }
-            cli.err("ERROR: $msg")
-            1
-        } catch (e: Exception) {
-            cli.err("ERROR: ${e.message}")
-            1
+        val zip = try {
+            zipFile.readBytes()
+        } catch (e: IOException) {
+            cli.err("ERROR: Cannot read $problemZip: ${e.message}")
+            return 1
         }
+        cli.out("Uploading '${zipFile.name}' to $courseCode...")
+        return callServer {
+            val name = cs30.uploadProblem(courseCode, zip, zipFile.name)
+            cli.out("Problem '$name' uploaded successfully!")
+            0
+        }
+    }
+
+    internal companion object {
+        const val NAME = "addproblem"
     }
 }
 
 /**
- * Add all problems from a directory to the global problem repository via the backend API.
- * Zips the problems directory and POSTs it to /api/ta/problems/upload-batch.
+ * Add every problem folder in a directory to the course's problem pool: zipped and uploaded as one,
+ * and added as one commit or not at all.
  */
-@Command(name = "addproblems", description = ["Add all problems from a directory to the global problem repository"])
-@Component
-@org.springframework.context.annotation.Scope("prototype")
-class AddProblems(
-    @Value("\${cs30.backend.url:}") private val backendUrl: String,
-    @Value("\${cs30.cli.token:}") private val cliToken: String,
-) : BaseCommand(), Callable<Int> {
+@Command(name = AddProblems.NAME, description = ["Add all problems from a directory to the global problem repository"])
+class AddProblems() : BaseCommand(), Callable<Int> {
+
+    lateinit var cs30: Cs30ApiClient
+
+    constructor(cs30: Cs30ApiClient) : this() {
+        this.cs30 = cs30
+    }
 
     @Option(names = ["--problems-dir"], description = ["Path to directory containing problem folders"], required = true)
     var problemsDir: String = ""
@@ -102,161 +74,81 @@ class AddProblems(
     var courseCode: String = ""
 
     override fun call(): Int {
-        val dir = java.io.File(problemsDir)
-        if (!dir.exists() || !dir.isDirectory) {
+        val dir = File(problemsDir)
+        if (!dir.isDirectory) {
             cli.err("ERROR: Problems directory not found or is not a directory: $problemsDir")
             return 1
         }
-
+        val zip = try {
+            zipProblemFolders(dir)
+        } catch (e: IOException) {
+            cli.err("ERROR: Cannot read $problemsDir: ${e.message}")
+            return 1
+        }
         cli.out("Uploading problems from '$problemsDir' to $courseCode...")
-
-        return try {
-            val zipped = zipDir(dir)
-            val headers = HttpHeaders().apply {
-                contentType = MediaType.MULTIPART_FORM_DATA
-                accept = listOf(MediaType.APPLICATION_JSON)
-                set("Authorization", "Bearer $cliToken")
-            }
-            val body = LinkedMultiValueMap<String, Any>().apply {
-                add("file", object : ByteArrayResource(zipped) {
-                    override fun getFilename() = "problems.zip"
-                })
-                add("courseCode", courseCode)
-            }
-            val response = RestTemplate().postForObject(
-                "$backendUrl/api/ta/problems/upload-batch",
-                HttpEntity(body, headers),
-                Map::class.java,
-            )
-            @Suppress("UNCHECKED_CAST")
-            val names = response?.get("problemNames") as? List<String>
-            val count = response?.get("problemsAdded") ?: names?.size ?: 0
-            cli.out("$count problem(s) added successfully!")
+        return callServer {
+            val names = cs30.uploadProblems(courseCode, zip)
+            cli.out("${names.size} problem(s) added successfully!")
             0
-        } catch (e: HttpStatusCodeException) {
-            val msg = try {
-                @Suppress("UNCHECKED_CAST")
-                val parsed = com.fasterxml.jackson.databind.ObjectMapper()
-                    .readValue(e.responseBodyAsString, Map::class.java) as Map<String, Any?>
-                parsed["error"] as? String ?: "HTTP ${e.statusCode.value()}"
-            } catch (_: Exception) {
-                "HTTP ${e.statusCode.value()}"
-            }
-            cli.err("ERROR: $msg")
-            1
-        } catch (e: Exception) {
-            cli.err("ERROR: ${e.message}")
-            1
         }
     }
 
-    private fun zipDir(dir: java.io.File): ByteArray {
-        val baos = ByteArrayOutputStream()
-        ZipOutputStream(baos).use { zip ->
-            dir.listFiles()?.filter { it.isDirectory }?.forEach { addToZip(zip, it, it.name) }
-        }
-        return baos.toByteArray()
+    internal companion object {
+        const val NAME = "addproblems"
     }
+}
 
-    private fun addToZip(zip: ZipOutputStream, file: java.io.File, entryPath: String) {
-        if (file.isDirectory) {
-            zip.putNextEntry(ZipEntry("$entryPath/"))
-            zip.closeEntry()
-            file.listFiles()?.forEach { addToZip(zip, it, "$entryPath/${it.name}") }
-        } else {
-            zip.putNextEntry(ZipEntry(entryPath))
-            file.inputStream().use { it.copyTo(zip) }
-            zip.closeEntry()
-        }
+/** The folders directly in [dir], each with everything under it, as one ZIP. Loose files are left out. */
+internal fun zipProblemFolders(dir: File): ByteArray {
+    val bytes = ByteArrayOutputStream()
+    ZipOutputStream(bytes).use { zip ->
+        dir.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }?.forEach { addToZip(zip, it, it.name) }
+    }
+    return bytes.toByteArray()
+}
+
+private fun addToZip(zip: ZipOutputStream, file: File, entryPath: String) {
+    if (file.isDirectory) {
+        zip.putNextEntry(ZipEntry("$entryPath/"))
+        zip.closeEntry()
+        file.listFiles()?.sortedBy { it.name }?.forEach { addToZip(zip, it, "$entryPath/${it.name}") }
+    } else {
+        zip.putNextEntry(ZipEntry(entryPath))
+        file.inputStream().use { it.copyTo(zip) }
+        zip.closeEntry()
     }
 }
 
 /**
- * Remove a single problem from the global problem repository.
+ * Remove one problem from the problem pool the course uses. Which pool is the server's to know:
+ * this used to take the pool's path on the server (--git-repo), and now takes the course.
  */
-@Command(name = "removeproblem", description = ["Remove a single problem from the global problem repository"])
-@Component
-@org.springframework.context.annotation.Scope("prototype")
-class RemoveProblem(
-    private val gitService: GitService,
-) : BaseCommand(), Callable<Int> {
+@Command(name = RemoveProblem.NAME, description = ["Remove a single problem from the global problem repository"])
+class RemoveProblem() : BaseCommand(), Callable<Int> {
 
-    @Option(names = ["--git-repo"], description = ["Git repository path for the global problem pool"], required = true)
-    var problemGitRepo: String = ""
+    lateinit var cs30: Cs30ApiClient
+
+    constructor(cs30: Cs30ApiClient) : this() {
+        this.cs30 = cs30
+    }
+
+    @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1; its problem pool is the one changed"], required = true)
+    var courseCode: String = ""
 
     @Option(names = ["--problem-name"], description = ["Name of the problem to remove"], required = true)
     var problemName: String = ""
 
     override fun call(): Int {
-        if (problemGitRepo.isBlank()) {
-            cli.err("ERROR: Git repository path is required")
+        // A problem is one folder in the pool; the server refuses anything else too.
+        if (problemName.isBlank() || problemName.contains('/') || problemName.contains('\\')) {
+            cli.err("ERROR: Not a problem name: $problemName")
             return 1
         }
-
-        cli.out("Removing problem '$problemName' from $problemGitRepo")
-        cli.out("")
-
-        return try {
-            gitService.removeProblemFromRepo(
-                problemGitRepo = problemGitRepo,
-                problemName = problemName
-            )
-            cli.out("Problem removed successfully!")
-            0
-        } catch (e: Exception) {
-            cli.err("ERROR: ${e.message}")
-            1
-        }
+        return report { cs30.removeProblem(courseCode, problemName) }
     }
-}
 
-/**
- * Update a problem's language in the database.
- */
-@Command(name = "updateproblemlanguage", description = ["Update a problem's language in the database"])
-@Component
-@org.springframework.context.annotation.Scope("prototype")
-class UpdateProblemLanguage(
-    private val courseRepository: CourseRepository,
-    private val labService: LabService,
-    private val courseService: CourseService,
-) : BaseCommand(), Callable<Int> {
-
-    @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
-    var courseCode: String = ""
-
-    @Option(names = ["--lab"], description = ["Lab number"], required = true)
-    var labNumber: Int = 0
-
-    @Option(names = ["--problem-name"], description = ["Name of the problem to update"], required = true)
-    var problemName: String = ""
-
-    @Option(names = ["--language"], description = ["New programming language (e.g., python, java, cpp)"], required = true)
-    var language: String = ""
-
-    override fun call(): Int {
-        val course = courseRepository.findByCode(courseCode)
-        if (course == null) {
-            cli.err("ERROR: Course not found: $courseCode${courseService.currentOrFutureCoursesSuffix()}")
-            return 1
-        }
-
-        cli.out("Updating language for problem '$problemName' in $courseCode, Lab $labNumber")
-        cli.out("")
-
-        return try {
-            val result = labService.updateProblemLanguage(
-                course = course,
-                labNumber = labNumber,
-                problemName = problemName,
-                newLanguage = language
-            )
-            cli.out(result)
-            0
-        } catch (e: Exception) {
-            cli.err("ERROR: ${e.message}")
-            1
-        }
+    internal companion object {
+        const val NAME = "removeproblem"
     }
 }
 

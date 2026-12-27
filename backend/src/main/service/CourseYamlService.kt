@@ -1,6 +1,7 @@
 package com.cs30.server.service
 
 import com.cs30.server.dto.CourseInput
+import com.cs30.server.dto.LabFileInput
 import com.cs30.server.dto.LabInput
 import com.cs30.server.dto.ProblemInput
 import com.cs30.server.dto.SectionInput
@@ -58,6 +59,9 @@ open class CourseYamlService(
         }
         return mapper.treeToValue(tree, CourseInput::class.java)
     }
+
+    /** Reads a lab file (see [LabFileInput]). */
+    fun parseLabFile(yaml: String): LabFileInput = mapper.readValue(yaml, LabFileInput::class.java)
 
     /**
      * Every course whose students' work is stored in [studentGitRepo] - the courses its course.yml

@@ -1,6 +1,6 @@
 package cli
 
-import com.cs30.cli.CliApplication
+
 import com.cs30.server.dto.AdminOutcome
 import com.cs30.server.dto.CourseInput
 import com.cs30.server.repository.CourseRepository
@@ -29,7 +29,7 @@ import java.time.LocalDate
  * transaction's after-completion phase, and that is the part unit tests cannot exercise. The tests
  * are NOT @Transactional: they need commits to actually happen.
  */
-@SpringBootTest(classes = [CliApplication::class])
+@SpringBootTest(classes = [ServerServicesTestApplication::class])
 class CourseYamlSyncIntegrationTest {
 
     @Autowired lateinit var courseYamlService: CourseYamlService

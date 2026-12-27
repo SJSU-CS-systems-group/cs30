@@ -1,5 +1,8 @@
 import com.cs30.server.dto.AdminOutcome
 import com.cs30.server.dto.CourseInput
+import com.cs30.server.dto.LabFileInput
+import com.cs30.server.dto.LabRef
+import com.cs30.server.dto.ProblemInput
 import com.cs30.server.models.Course
 import com.cs30.server.models.Problem
 import com.cs30.server.models.ScheduledLab
@@ -10,10 +13,13 @@ import com.cs30.server.service.CourseChange
 import com.cs30.server.service.CourseService
 import com.cs30.server.service.CourseYamlService
 import com.cs30.server.service.GitService
+import com.cs30.server.service.LabHealthService
+import com.cs30.server.service.LabService
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
+import io.mockk.slot
 import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -35,6 +41,8 @@ class CourseAdminServiceTest {
     private lateinit var courseService: CourseService
     private lateinit var courseYamlService: CourseYamlService
     private lateinit var gitService: GitService
+    private lateinit var labService: LabService
+    private lateinit var labHealthService: LabHealthService
     private lateinit var service: CourseAdminService
 
     @BeforeEach
@@ -44,7 +52,9 @@ class CourseAdminServiceTest {
         courseYamlService = mockk()
         gitService = mockk()
         val zone = AppTimeZoneService("America/Los_Angeles")
-        service = CourseAdminService(courseRepository, courseService, courseYamlService, gitService, zone)
+        labService = mockk()
+        labHealthService = mockk()
+        service = CourseAdminService(courseRepository, courseService, courseYamlService, gitService, zone, labService, labHealthService)
     }
 
     private fun course(code: String, section: Int = 1, vararg problems: String) = Course(
@@ -285,5 +295,85 @@ class CourseAdminServiceTest {
         assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS))
 
         assertEquals(1, mostAtOnce.get())
+    }
+
+    // ==================== labs and the problem pool ====================
+
+    @Test
+    fun `addLab takes times where the course is taught to UTC, and gives problems without a language the course's`() {
+        every { courseRepository.findByCode("CS30-F26-S1") } returns course("CS30-F26-S1").apply { language = "Python" }
+        val lab = slot<ScheduledLab>()
+        every { courseService.addLab("CS30-F26-S1", capture(lab)) } returns CourseChange.Changed("Added Lab 2")
+
+        val result = service.addLab(
+            LabFileInput(
+                code = "CS30-F26-S1", labNumber = 2,
+                startDateTime = LocalDateTime.of(2026, 10, 1, 10, 0),
+                endDateTime = LocalDateTime.of(2026, 10, 1, 11, 15),
+                problems = listOf(ProblemInput("plain"), ProblemInput("javaone", language = "Java")),
+            )
+        )
+
+        assertEquals(listOf("Added Lab 2"), result.messages)
+        // Los Angeles is seven hours behind UTC in October.
+        assertEquals(LocalDateTime.of(2026, 10, 1, 17, 0), lab.captured.startDateTime)
+        assertEquals(listOf("Python", "Java"), lab.captured.problems.map { it.language })
+    }
+
+    @Test
+    fun `cancelLab of an unknown course is not found, without touching any lab`() {
+        every { courseRepository.findByCode("CS99") } returns null
+
+        val result = service.cancelLab("CS99", 1)
+
+        assertEquals(AdminOutcome.NOT_FOUND, result.outcome)
+        verify(exactly = 0) { labService.cancelLab(any(), any()) }
+    }
+
+    @Test
+    fun `removeProblem removes from the course's pool, and a problem not there is no change`() {
+        every { courseRepository.findByCode("CS30-F26-S1") } returns course("CS30-F26-S1")
+        every { gitService.removeProblemFromRepo("/repos/problems", "gone") } returns true
+        every { gitService.removeProblemFromRepo("/repos/problems", "never") } returns false
+
+        val removed = service.removeProblem("CS30-F26-S1", "gone")
+        val again = service.removeProblem("CS30-F26-S1", "never")
+
+        assertTrue(removed.changed)
+        assertEquals(AdminOutcome.DONE, again.outcome)
+        assertFalse(again.changed)
+        assertEquals(listOf("Problem 'never' is not in /repos/problems"), again.messages)
+    }
+
+    @Test
+    fun `removeProblem refuses a name that would reach outside the pool`() {
+        every { courseRepository.findByCode("CS30-F26-S1") } returns course("CS30-F26-S1")
+
+        for (name in listOf("../students", "a/b", ".git", " ")) {
+            assertEquals(AdminOutcome.INVALID, service.removeProblem("CS30-F26-S1", name).outcome, name)
+        }
+        verify(exactly = 0) { gitService.removeProblemFromRepo(any(), any()) }
+    }
+
+    @Test
+    fun `labsToCheck is every lab of a named course, otherwise the labs still to come`() {
+        val now = LocalDateTime.of(2026, 10, 1, 0, 0)
+        val s1 = course("CS30-F26-S1").apply {
+            addLab(ScheduledLab(labNumber = 1, startDateTime = now.minusDays(7)))
+            addLab(ScheduledLab(labNumber = 2, startDateTime = now.plusDays(7)))
+        }
+        val s2 = course("CS30-F26-S2", 2).apply { addLab(ScheduledLab(labNumber = 1, startDateTime = now.plusDays(1))) }
+        every { courseRepository.findByCode("CS30-F26-S1") } returns s1
+        every { courseRepository.findAll() } returns listOf(s2, s1)
+        every { courseRepository.findByTaEmail("ta@sjsu.edu") } returns listOf(s1)
+
+        assertEquals(listOf(1, 2), service.labsToCheck("CS30-F26-S1", now = now)!!.map { it.labNumber })
+        assertEquals(
+            listOf(LabRef("CS30-F26-S1", 1, 2, now.plusDays(7)), LabRef("CS30-F26-S2", 2, 1, now.plusDays(1))),
+            service.labsToCheck(null, now = now),
+        )
+        assertEquals(listOf("CS30-F26-S1"), service.labsToCheck(null, "ta@sjsu.edu", now)!!.map { it.code })
+        every { courseRepository.findByCode("CS99") } returns null
+        assertNull(service.labsToCheck("CS99", now = now))
     }
 }

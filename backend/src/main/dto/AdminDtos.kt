@@ -1,6 +1,7 @@
 package com.cs30.server.dto
 
 import com.fasterxml.jackson.annotation.JsonIgnore
+import java.time.LocalDateTime
 
 data class AdminCliTokenInfo(
     val id: String,
@@ -37,6 +38,14 @@ data class AdminOperationResult(
         fun invalid(message: String) = AdminOperationResult(errors = listOf(message), outcome = AdminOutcome.INVALID)
     }
 }
+
+/** One lab of one course, as the lab health check lists what it is about to check. [startDateTime] is UTC. */
+data class LabRef(
+    val code: String,
+    val section: Int,
+    val labNumber: Int,
+    val startDateTime: LocalDateTime,
+)
 
 /** How an admin operation went. */
 enum class AdminOutcome { DONE, NOT_FOUND, REFUSED, INVALID }

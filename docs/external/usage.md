@@ -134,13 +134,13 @@ java -jar cs30-1.0-SNAPSHOT.jar addproblem \
 The ZIP must contain exactly one top-level directory (the problem name). Docker runs on the server — you
 do not need Docker installed locally.
 
-**A whole folder of problems at once** (each subfolder is one problem — runs on the server, needs Docker
-and direct repo access):
+**A whole folder of problems at once** (each subfolder is one problem; uploaded and added as one, or not
+at all):
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar addproblems \
   --problems-dir=./problems \
-  --git-repo=/path/to/problems
+  --course-code=CS200-F26-S1
 ```
 
 ## Step 3 — Write the course file

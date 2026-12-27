@@ -2,132 +2,48 @@ package com.cs30.cli
 
 import com.cs30.server.dto.AdminOperationResult
 import com.fasterxml.jackson.core.JacksonException
-
-import java.time.LocalDateTime
-import com.fasterxml.jackson.annotation.JsonFormat
-import com.cs30.server.dto.ProblemInput
-import com.cs30.server.service.CliTokenService
-import org.springframework.beans.factory.annotation.Value
-import org.springframework.boot.Banner
-import org.springframework.boot.CommandLineRunner
-import org.springframework.boot.ExitCodeGenerator
 import org.springframework.boot.SpringApplication
-import org.springframework.boot.autoconfigure.SpringBootApplication
-import org.springframework.boot.autoconfigure.domain.EntityScan
-import org.springframework.context.ApplicationContextInitializer
-import org.springframework.context.ConfigurableApplicationContext
-import org.springframework.core.env.MapPropertySource
-import org.springframework.data.jpa.repository.config.EnableJpaRepositories
-import org.springframework.stereotype.Component
 import picocli.CommandLine
 import picocli.CommandLine.Command
-import picocli.CommandLine.IFactory
 import picocli.CommandLine.Mixin
+import picocli.CommandLine.Model.CommandSpec
 import picocli.CommandLine.Option
+import picocli.CommandLine.Spec
 import picocli.CommandLine.Unmatched
 import java.io.File
 import java.util.concurrent.Callable
 import kotlin.system.exitProcess
 
-data class LabFileInput(
-    val code: String,
-    val labNumber: Int,
-    @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
-    val startDateTime: LocalDateTime,
-    @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
-    val endDateTime: LocalDateTime,
-    val problems: List<ProblemInput> = emptyList()
-)
-
-@SpringBootApplication(scanBasePackages = ["com.cs30.cli", "com.cs30.server.service"])
-@EntityScan("com.cs30.server.models")
-@EnableJpaRepositories("com.cs30.server.repository")
-class CliApplication(
-    private val factory: IFactory,
-    private val cliTokenService: CliTokenService,
-    @Value("\${cs30.cli.token:}") private val token: String,
-) : CommandLineRunner, ExitCodeGenerator {
-
-    private var exitCode: Int = 0
-
-    override fun run(vararg args: String) {
-        // Use class-based CommandLine so picocli creates instances during parsing
-        val cmd = CommandLine(MainCommand::class.java, factory)
-
-        // --help/--version/no-args aren't real commands - let picocli handle those without a token.
-        val needsAuth = args.isNotEmpty() && args.none { it in NO_AUTH_ARGS }
-        if (needsAuth) {
-            val commandName = args[0]
-            if (commandName !in cmd.subcommands.keys) {
-                System.err.println("ERROR: Unknown command '$commandName'. Run 'cs30 --help' to see available commands.")
-                exitCode = 2
-                return
-            }
-
-            // The commands that add or remove courses, students or TAs go through the server, which
-            // checks the token's role itself (CliTokenAuthorizer); these just need a valid token.
-            if (cliTokenService.resolveToken(token) == null) {
-                System.err.println("ERROR: A valid CLI token is required. Pass --token or set CS30_ADMIN_TOKEN.")
-                exitCode = 1
-                return
-            }
-        }
-
-        exitCode = cmd.execute(*args)
-    }
-
-    override fun getExitCode(): Int = exitCode
-
-    companion object {
-        private val NO_AUTH_ARGS = setOf("-h", "--help", "-V", "--version")
-    }
-}
-
+/**
+ * The top of the command tree, for `cs30 --help`, `--version`, and `cs30` on its own. Its
+ * subcommands are added from [COMMANDS] (see [topLevelCommandLine]), so the help lists exactly
+ * the commands main() runs.
+ */
 @Command(
     name = "cs30",
     mixinStandardHelpOptions = true,
     version = ["1.0"],
-    description = ["CS30 Course Management CLI."],
-    subcommands = [
-        AddCourse::class,
-        AddLab::class,
-        AddStudent::class,
-        ChangeEndDate::class,
-        RemoveCourse::class,
-        RemoveStudent::class,
-        FindCourse::class,
-        FindStudent::class,
-        AddTA::class,
-        RemoveTA::class,
-        AddProblem::class,
-        AddProblems::class,
-        RemoveProblem::class,
-        UpdateProblemLanguage::class,
-        CancelLab::class,
-        ValidateCourse::class,
-        ExportCourse::class,
-        Serve::class,
-        Doctor::class,
-        Course2Canvas::class,
-        Submissions2Canvas::class,
-        AddOverride::class,
-        RemoveOverride::class,
-        ListOverrides::class,
-    ]
+    description = [
+        "CS30 Course Management CLI.",
+        "Every command but serve works through the cs30 server: give it --server and --token,",
+        "or cs30.backend.url and cs30.cli.token in cs30.properties (cs30 doctor sets these up).",
+    ],
 )
-@Component
-class MainCommand {
+class MainCommand : Runnable {
 
-    // Consumed by main() before the Spring context starts; declared here so they show up in
-    // the usage message and are accepted by the command tree.
+    // Consumed by main() before any command runs; declared here so they show up in the usage
+    // message and are accepted by the command tree.
     @Mixin
     var global: GlobalOptions = GlobalOptions()
+
+    @Spec
+    lateinit var spec: CommandSpec
+
+    /** Run with no command at all: say what there is. */
+    override fun run() = spec.commandLine().usage(System.out)
 }
 
-/**
- * Options that have to be known before the Spring context is created, because they feed the
- * application configuration itself.
- */
+/** Options main() needs before it picks the command: where the configuration is, and how to reach the server. */
 class GlobalOptions {
 
     @Option(
@@ -140,22 +56,13 @@ class GlobalOptions {
     )
     var config: String? = null
 
-    @Option(names = ["--db-url"], description = ["Database JDBC URL"])
-    var dbUrl: String? = null
-
-    @Option(names = ["--db-user"], description = ["Database username"])
-    var dbUser: String? = null
-
-    @Option(names = ["--db-pass"], description = ["Database password"])
-    var dbPass: String? = null
-
-    @Option(names = ["--token"], description = ["Admin CLI token (overrides CS30_ADMIN_TOKEN and any configured value)"])
+    @Option(names = ["--token"], description = ["CLI token (overrides CS30_ADMIN_TOKEN and any configured value)"])
     var token: String? = null
 
     @Option(
         names = ["--server"],
         paramLabel = "<url>",
-        description = ["cs30 server URL for the commands that run remotely (overrides CS30_BACKEND_URL and cs30.backend.url)"]
+        description = ["cs30 server URL (overrides CS30_BACKEND_URL and cs30.backend.url)"]
     )
     var server: String? = null
 }
@@ -188,76 +95,55 @@ abstract class BaseCommand {
 }
 
 fun main(args: Array<String>) {
-    // Pick up the global options with picocli before anything starts, so that the configuration
-    // they describe is in place by the time it is needed - by the Spring context below, or by
-    // the commands that run without one
+    // Pick up the global options with picocli before anything starts: which configuration to
+    // read, and the server to talk to.
     val global = GlobalOptions()
     val cliArgs = parseGlobalOptions(global, args)
+    val configFile = global.config ?: defaultConfigFile()
 
-    // These run without the application the other commands share: the server runs one of its
-    // own, setup has to work on a machine that cannot start one yet, and the Canvas commands reach
-    // cs30 through the server so that they can run on a machine with no database at all. Each
-    // takes the configuration file --config names, in the way it needs it.
     when (val name = cliArgs.firstOrNull().orEmpty()) {
         Serve.NAME -> {
             // On success we return rather than exit, leaving the server running
-            val serve = Serve().apply { config = global.config ?: defaultConfigFile() }
+            val serve = Serve().apply { config = configFile }
             val exitCode = standalone(serve, Serve.NAME, cliArgs)
             if (exitCode != CommandLine.ExitCode.OK) exitProcess(exitCode)
-            return
         }
-        // --labs is the one doctor run that needs the database, the problem pool and the judge,
-        // so it falls through to the context below like every other command. Every other doctor
-        // run stays standalone, because the machine it has to work on is one that cannot start a
-        // context yet.
-        Doctor.NAME -> if (!cliArgs.contains(Doctor.LABS_FLAG)) exitProcess(
-            standalone(Doctor().apply { configFile = global.config }, Doctor.NAME, cliArgs)
-        )
-        in REMOTE_COMMANDS -> {
-            val configFile = global.config ?: defaultConfigFile()
+        // Setup has to work on a machine with nothing configured yet; only --labs asks the server.
+        Doctor.NAME -> {
+            val doctor = Doctor().apply { this.configFile = global.config }
+            if (cliArgs.contains(Doctor.LABS_FLAG)) doctor.cs30 = clients(global, configFile).cs30
+            exitProcess(standalone(doctor, Doctor.NAME, cliArgs))
+        }
+        in COMMANDS -> {
             if (!isHelpRequested(args)) reportConfiguration(configFile)
-            val settings = remoteSettings(global, System::getenv, readConfigFiles(configFile))
-            exitProcess(standalone(remoteCommand(name, settings), name, cliArgs))
+            exitProcess(standalone(COMMANDS.getValue(name)(clients(global, configFile)), name, cliArgs))
+        }
+        else -> {
+            if (name.isNotEmpty() && !name.startsWith("-")) {
+                System.err.println("ERROR: Unknown command '$name'. Run 'cs30 --help' to see available commands.")
+                exitProcess(CommandLine.ExitCode.USAGE)
+            }
+            exitProcess(topLevelCommandLine().execute(*cliArgs.toTypedArray()))
         }
     }
+}
 
-    val app = SpringApplication(CliApplication::class.java)
+/** The clients the commands talk through, configured from the command line, the environment and [configFile]. */
+private fun clients(global: GlobalOptions, configFile: String?) =
+    ApiClients(apiSettings(global, System::getenv, readConfigFiles(configFile)))
 
-    // The banner belongs to the server, not to a command run from a terminal
-    app.setBannerMode(Banner.Mode.OFF)
-
-    // Read while the environment is being prepared, so the configuration files are picked up
-    // before the context is created
-    val defaults = mutableMapOf<String, Any>("spring.main.web-application-type" to "none")
-    val configFile = global.config ?: defaultConfigFile()
-    configFile?.let {
-        defaults["spring.config.additional-location"] = it
-        // Doctor reads this file itself, and the context-backed run cannot be handed it directly.
-        defaults["cs30.config.file"] = it
-    }
-    // Asking for help - or for nothing at all, which answers with help - is asking for one
-    // thing; keep the startup out of its way
-    val answeringWithHelp = isHelpRequested(args) || cliArgs.isEmpty()
-    if (answeringWithHelp) defaults["logging.level.root"] = "warn"
-    app.setDefaultProperties(defaults)
-
-    if (!answeringWithHelp) reportConfiguration(configFile)
-
-    val cliOverrides = mutableMapOf<String, Any>()
-    global.dbUrl?.let { cliOverrides["spring.datasource.url"] = it }
-    global.dbUser?.let { cliOverrides["spring.datasource.username"] = it }
-    global.dbPass?.let { cliOverrides["spring.datasource.password"] = it }
-    // Fall back to the env var so CI/automation doesn't have to put the token on the command line.
-    (global.token ?: System.getenv("CS30_ADMIN_TOKEN"))?.let { cliOverrides["cs30.cli.token"] = it }
-    if (cliOverrides.isNotEmpty()) {
-        // In front of every other property source, so options given on the command line win
-        // over the configuration files they may also be set in
-        app.addInitializers(ApplicationContextInitializer<ConfigurableApplicationContext> { ctx ->
-            ctx.environment.propertySources.addFirst(MapPropertySource(CLI_OVERRIDES_SOURCE, cliOverrides))
-        })
-    }
-
-    exitProcess(SpringApplication.exit(app.run(*cliArgs.toTypedArray())))
+/**
+ * [MainCommand] with every command under it, for help and version output. The commands are built
+ * unconfigured, which is enough to describe them.
+ */
+internal fun topLevelCommandLine(): CommandLine {
+    val unconfigured = ApiClients(apiSettings(GlobalOptions(), { null }, emptyMap()))
+    val commandLine = CommandLine(MainCommand())
+    // One entry per command: an alias (setta) comes with its command's own @Command.
+    COMMANDS.values.map { it(unconfigured) }.distinctBy { it::class }.forEach { commandLine.addSubcommand(it) }
+    commandLine.addSubcommand(Serve())
+    commandLine.addSubcommand(Doctor())
+    return commandLine
 }
 
 /**
@@ -268,8 +154,6 @@ private fun standalone(command: Any, name: String, args: List<String>): Int =
     CommandLine(command)
         .setCommandName("cs30 $name")
         .execute(*args.drop(1).toTypedArray())
-
-private const val CLI_OVERRIDES_SOURCE = "cs30CommandLineOverrides"
 
 /**
  * Says which settings the run is about to use, on the error stream so that it stays out of what
@@ -333,8 +217,8 @@ internal fun configDirectories(osName: String?, userHome: String?, env: (String)
 
 /**
  * Fills [global] from [args] and returns the remaining arguments, which belong to the
- * subcommands. Anything picocli does not recognize here is left untouched, so the full command
- * tree can parse it - and report any errors in it - once the application is running.
+ * subcommands. Anything picocli does not recognize here is left untouched, so the command it
+ * belongs to can parse it - and report any errors in it.
  * internal (rather than private) so MainArgsParsingTest can exercise it directly, without going
  * through main() itself (which would exitProcess() and kill the test JVM).
  */
@@ -347,10 +231,7 @@ internal fun parseGlobalOptions(global: GlobalOptions, args: Array<String>): Lis
     }
 }
 
-/**
- * Starts the web server. The server is its own Spring Boot application, so this command runs it
- * rather than anything in the context the other commands share.
- */
+/** Starts the web server, which is its own Spring Boot application. */
 @Command(
     name = Serve.NAME,
     mixinStandardHelpOptions = true,
@@ -377,11 +258,22 @@ class Serve : Callable<Int> {
         springArgs.addAll(serverArgs)
 
         println("Starting CS30 server...")
-        SpringApplication.run(com.cs30.server.app.Application::class.java, *springArgs.toTypedArray())
+        SpringApplication(com.cs30.server.app.Application::class.java)
+            .apply { setDefaultProperties(SERVER_DEFAULTS) }
+            .run(*springArgs.toTypedArray())
         return 0
     }
 
     companion object {
         const val NAME = "serve"
+
+        /**
+         * Settings the server needs that a configuration file may still change. Problem uploads
+         * (addproblems) carry a whole folder of test data, far past Spring's 1MB-per-file default.
+         */
+        val SERVER_DEFAULTS: Map<String, Any> = mapOf(
+            "spring.servlet.multipart.max-file-size" to "500MB",
+            "spring.servlet.multipart.max-request-size" to "500MB",
+        )
     }
 }

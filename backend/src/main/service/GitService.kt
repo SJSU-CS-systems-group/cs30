@@ -171,7 +171,6 @@ open class GitService(
         rejectFileIoProblems(listOf(problemDir))
 
         val problemName = problemDir.name
-        val destPath = java.io.File(problemGitRepo, problemName)
 
         val tempDir = java.io.File.createTempFile("statement", "").apply {
             delete()
@@ -180,30 +179,73 @@ open class GitService(
 
         try {
             renderStatement(problemDir, tempDir)
-
-            // Delete existing problem folder in repo if it exists
-            if (destPath.exists()) {
-                log.info("Removing existing problem folder: {}", destPath)
-                destPath.deleteRecursively()
-            }
-
-            // Move problem folder (now with HTML/CSS) to repo
-            log.info("Moving problem '{}' to {}", problemName, destPath)
-            if (!problemDir.renameTo(destPath)) {
-                // If rename fails (e.g., cross-filesystem), fall back to copy + delete
-                problemDir.copyRecursively(destPath, overwrite = true)
-                problemDir.deleteRecursively()
-            }
-            log.info("Problem moved to: {}", destPath)
-
-            log.info("Committing problem: {}", problemName)
-            val commitCommand = "cd \"$problemGitRepo\" && git commit -m 'add problem: $problemName'"
-            runLocalCommit(problemGitRepo, "-A", commitCommand)
-
+            replaceProblems(problemGitRepo, listOf(problemDir), "add problem: $problemName")
             log.info("Problem added successfully: {}", problemName)
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    /**
+     * Puts [problemDirs] into the pool in place of any problems of the same names, and commits them
+     * as one change. All or nothing: the swap and the commit hold the repo lock, so no other commit
+     * can pick up a half-moved problem, and a failure part way restores the pool to its last commit
+     * ([restoreProblems]). Problems identical to what is committed make no commit.
+     */
+    private fun replaceProblems(problemGitRepo: String, problemDirs: List<java.io.File>, commitMessage: String) {
+        val names = problemDirs.map { it.name }
+        withRepoLock(problemGitRepo) {
+            try {
+                for (problemDir in problemDirs) {
+                    val destPath = java.io.File(problemGitRepo, problemDir.name)
+                    if (destPath.exists()) {
+                        log.info("Removing existing problem folder: {}", destPath)
+                        destPath.deleteRecursively()
+                    }
+                    log.info("Moving problem '{}' to {}", problemDir.name, destPath)
+                    if (!problemDir.renameTo(destPath)) {
+                        // If rename fails (e.g., cross-filesystem), fall back to copy + delete
+                        problemDir.copyRecursively(destPath, overwrite = true)
+                        problemDir.deleteRecursively()
+                    }
+                }
+                log.info("Committing {} problem(s): {}", names.size, names)
+                runLocalCommit(problemGitRepo, "-A", "cd \"$problemGitRepo\" && git commit -m '$commitMessage'")
+            } catch (e: Exception) {
+                log.error("[GitService] adding {} to {} failed; restoring them to the last commit", names, problemGitRepo)
+                restoreProblems(problemGitRepo, names)
+                throw e
+            }
+        }
+    }
+
+    /**
+     * Rolls the problems named [names] in [problemGitRepo] back to its last commit: a problem that
+     * was committed gets its committed files back, unstaged and without anything added since; one
+     * that was not is removed. Best effort, since it runs while handling another failure: what it
+     * cannot restore is logged, and the failure that started it is the one reported.
+     */
+    private fun restoreProblems(problemGitRepo: String, names: List<String>) {
+        for (name in names) {
+            val quoted = "\"" + name.replace("\"", "\\\"") + "\""
+            try {
+                runLocal(problemGitRepo, "cd \"$problemGitRepo\" && git reset -q -- $quoted")
+                if (isCommitted(problemGitRepo, name)) {
+                    runLocal(problemGitRepo, "cd \"$problemGitRepo\" && git checkout -q HEAD -- $quoted && git clean -fdq -- $quoted")
+                } else {
+                    java.io.File(problemGitRepo, name).deleteRecursively()
+                }
+            } catch (e: Exception) {
+                log.error("[GitService] could not restore problem '{}' in {}: {}", name, problemGitRepo, e.message)
+            }
+        }
+    }
+
+    /** Whether [path] is in [repoPath]'s last commit. False too in a repo with no commit yet. */
+    private fun isCommitted(repoPath: String, path: String): Boolean {
+        val process = gitProcess(repoPath, "cd \"$repoPath\" && git cat-file -e \"HEAD:$path\"").start()
+        process.inputStream.bufferedReader().readText()
+        return process.waitFor() == 0
     }
 
     /**
@@ -258,24 +300,22 @@ open class GitService(
     }
 
     /**
-     * Removes a problem from the global problem repository.
+     * Removes a problem from the problem pool and commits the removal. Returns false, changing
+     * nothing, when the pool has no such problem.
      */
     fun removeProblemFromRepo(
         problemGitRepo: String,
         problemName: String
-    ) {
+    ): Boolean = withRepoLock(problemGitRepo) {
         val problemPath = java.io.File(problemGitRepo, problemName)
+        if (!problemPath.isDirectory) return@withRepoLock false
+
         log.info("Removing problem: {}", problemPath)
-
-        if (problemPath.exists()) {
-            problemPath.deleteRecursively()
-        }
-
-        log.info("Committing removal of: {}", problemName)
+        problemPath.deleteRecursively()
         val commitCommand = "cd \"$problemGitRepo\" && git commit -m 'remove problem: $problemName'"
         runLocalCommit(problemGitRepo, "-A", commitCommand)
-
         log.info("Problem removed successfully: {}", problemName)
+        true
     }
 
     /**
@@ -313,35 +353,8 @@ open class GitService(
                 renderStatement(problemDir, java.io.File(tempDir, problemDir.name))
             }
 
-            // Now move all problem folders (with HTML/CSS) to the repo
-            val movedProblems = mutableListOf<String>()
-            for (problemDir in problemDirs) {
-                val problemName = problemDir.name
-                val destPath = java.io.File(problemGitRepo, problemName)
-
-                // Delete existing problem folder if it exists
-                if (destPath.exists()) {
-                    log.info("Removing existing problem folder: {}", destPath)
-                    destPath.deleteRecursively()
-                }
-
-                // Move problem folder to repo
-                log.info("Moving problem '{}' to {}", problemName, destPath)
-                if (!problemDir.renameTo(destPath)) {
-                    // If rename fails (e.g., cross-filesystem), fall back to copy + delete
-                    problemDir.copyRecursively(destPath, overwrite = true)
-                    problemDir.deleteRecursively()
-                }
-
-                movedProblems.add(problemName)
-                log.info("Moved: {}", problemName)
-            }
-
-            log.info("Committing {} problems...", movedProblems.size)
-            val commitCommand = "cd \"$problemGitRepo\" && git commit -m 'add ${movedProblems.size} problems'"
-            runLocalCommit(problemGitRepo, "-A", commitCommand)
-
-            log.info("{} problem(s) added successfully", movedProblems.size)
+            replaceProblems(problemGitRepo, problemDirs, "add ${problemDirs.size} problems")
+            log.info("{} problem(s) added successfully", problemDirs.size)
         } finally {
             tempDir.deleteRecursively()
         }

@@ -36,6 +36,20 @@ data class LabInput(
     val problems: List<ProblemInput> = emptyList()
 )
 
+/**
+ * A lab file, for addlab: one lab of the course with this [code]. Times are where the course is
+ * taught; a problem with no language takes the course's.
+ */
+data class LabFileInput(
+    val code: String,
+    val labNumber: Int,
+    @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
+    val startDateTime: LocalDateTime,
+    @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
+    val endDateTime: LocalDateTime,
+    val problems: List<ProblemInput> = emptyList()
+)
+
 @JsonPropertyOrder("code", "number", "tas", "students", "labs")
 @JsonInclude(JsonInclude.Include.NON_NULL)
 data class SectionInput(

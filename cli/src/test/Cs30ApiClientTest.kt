@@ -230,7 +230,7 @@ class Cs30ApiClientTest {
         val message = failure { client().bestSubmissions("CS30", 1, "babyshark") }
 
         assertEquals(
-            "read submissions for babyshark in lab 1 of CS30 failed: HTTP 502: <html>Bad Gateway</html>",
+            "read submissions for babyshark in lab 1 of CS30 failed: HTTP 502: Bad Gateway",
             message,
         )
     }
@@ -393,5 +393,79 @@ class Cs30ApiClientTest {
         assertTrue(e.message!!.contains("timed out after 1s"), e.message)
         assertTrue(e.message!!.contains("safe to re-run"), e.message)
         assertTrue(e.message!!.contains(c.requestId), e.message)
+    }
+
+    // ==================== labs, problems, uploads ====================
+
+    @Test
+    fun `uploadProblem sends the zip and the course as one multipart form, and reads back the problem's name`() {
+        body = """{"success":true,"problemName":"hello"}"""
+
+        val name = client().uploadProblem("CS30-F26-S1", byteArrayOf(80, 75, 3, 4), "hello.zip")
+
+        assertEquals("hello", name)
+        assertEquals("POST" to "/api/ta/problems/upload", receivedMethod to receivedTarget)
+        assertTrue(receivedContentType!!.startsWith("multipart/form-data; boundary="), receivedContentType)
+        assertTrue(receivedBody!!.contains("name=\"courseCode\"\r\n\r\nCS30-F26-S1\r\n"), receivedBody)
+        assertTrue(receivedBody!!.contains("name=\"file\"; filename=\"hello.zip\""), receivedBody)
+        assertTrue(receivedBody!!.contains("PK"), "the zip's bytes are in the form")
+    }
+
+    @Test
+    fun `uploadProblems returns the names the server added, and a refused upload reads as its reason`() {
+        body = """{"success":true,"problemsAdded":2,"problemNames":["alpha","beta"]}"""
+        assertEquals(listOf("alpha", "beta"), client().uploadProblems("CS30-F26-S1", byteArrayOf(1)))
+        assertEquals("/api/ta/problems/upload-batch", receivedTarget)
+
+        status = 403
+        body = """{"error":"This token is not the TA for CS30-F26-S1"}"""
+        val e = assertThrows(Cs30ApiException::class.java) { client().uploadProblems("CS30-F26-S1", byteArrayOf(1)) }
+        assertEquals("This token is not the TA for CS30-F26-S1", e.message)
+    }
+
+    @Test
+    fun `lab changes go to the lab's path`() {
+        body = """{"messages":["ok"],"errors":[],"changed":true}"""
+        val c = client()
+
+        c.addLab("code: CS30-F26-S1\n")
+        assertEquals("PUT" to "/api/admin/labs", receivedMethod to receivedTarget)
+        assertEquals("code: CS30-F26-S1\n", receivedBody)
+        c.cancelLab("CS30-F26-S1", 2)
+        assertEquals("DELETE" to "/api/admin/courses/CS30-F26-S1/labs/2", receivedMethod to receivedTarget)
+        c.updateProblemLanguage("CS30-F26-S1", 1, "two words", "c++")
+        assertEquals(
+            "PATCH" to "/api/admin/courses/CS30-F26-S1/labs/1/problems/two%20words/language?language=c%2B%2B",
+            receivedMethod to receivedTarget,
+        )
+        c.removeProblem("CS30-F26-S1", "hello")
+        assertEquals("DELETE" to "/api/admin/courses/CS30-F26-S1/problems/hello", receivedMethod to receivedTarget)
+    }
+
+    @Test
+    fun `the labs to check and each lab's health parse from the server's JSON`() {
+        body = """[{"code":"CS30-F26-S1","section":1,"labNumber":2,"startDateTime":"2026-10-01T17:00:00"}]"""
+        val labs = client().labsToCheck(null)
+        assertEquals("/api/admin/labs", receivedTarget)
+        assertEquals(LocalDateTime.of(2026, 10, 1, 17, 0), labs.single().startDateTime)
+
+        client().labsToCheck("CS30-F26-S1")
+        assertEquals("/api/admin/labs?code=CS30-F26-S1", receivedTarget)
+
+        body = """{"courseId":"x","labNumber":2,"ok":false,"judgeReachable":false,"judgeReady":false,"problems":[]}"""
+        val report = client().checkLab("CS30-F26-S1", 2)
+        assertEquals("/api/admin/courses/CS30-F26-S1/labs/2/health", receivedTarget)
+        assertEquals(false, report.judgeReachable)
+    }
+
+    @Test
+    fun `an error page instead of JSON is reported by its title, not printed raw`() {
+        status = 400
+        contentType = "text/html"
+        body = "<!doctype html><html><head><title>HTTP Status 400 – Bad Request</title><style>body {}</style></head></html>"
+
+        val e = assertThrows(Cs30ApiException::class.java) { client().removeProblem("CS30-F26-S1", "x") }
+
+        assertEquals("remove problem x failed: HTTP 400: HTTP Status 400 – Bad Request", e.message)
     }
 }

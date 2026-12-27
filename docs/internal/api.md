@@ -235,22 +235,19 @@ way this endpoint does, and can fail the logout if that commit fails.
 
 ---
 
-## Courses — moving from the CLI to the admin API (#292)
+## Courses, labs and problems — the admin API the CLI calls
 
-Course management used to have no HTTP surface at all: `:cli` called `CourseService` and
-`CourseRepository` **in-process**, reaching the database directly. Issue #292 moves every one of those
-commands behind CLI-token-authenticated endpoints under `/api/admin/`, so the CLI runs from any machine and
-the server alone checks permissions and writes data. Done so far:
+Every CLI command but `serve` is an HTTP client of these endpoints (issue #292); none opens the database
+or a git repo itself, so the CLI runs from any machine and the server alone checks permissions and writes
+data:
 
-- `findcourse`, `findstudent`, `exportcourse`, `validatecourse` → `GET /api/admin/courses/...` and
-  `GET /api/admin/students` (`CourseAdminController`, documented under [Admin](#admin));
-- `addcourse`, `removecourse`, `changeenddate`, `addstudent`/`removestudent`, `addta`/`removeta` →
-  `PUT`/`DELETE`/`PATCH`/`POST` under `/api/admin/courses` (same controller);
-- `addproblem(s)` → `POST /api/ta/problems/upload[-batch]` (documented under [TA flows](#ta-flows));
-- the Canvas and override commands → `/api/admin/canvas/...` (documented under [Admin](#admin)).
+- courses, rosters and TAs → `/api/admin/courses/...` and `/api/admin/students` (`CourseAdminController`);
+- labs and lab health → `/api/admin/labs` and `/api/admin/courses/{code}/labs/...` (`LabAdminController`);
+- the problem pool → `DELETE /api/admin/courses/{code}/problems/{problem}` (`ProblemAdminController`), and
+  uploads to `POST /api/ta/problems/upload[-batch]` (documented under [TA flows](#ta-flows));
+- the Canvas and override commands → `/api/admin/canvas/...`.
 
-The lab and problem commands (`addlab`, `cancellab`, `updateproblemlanguage`, `removeproblem`) still
-run in-process until the last #292 phase.
+All of them are documented under [Admin](#admin).
 
 Every CLI-token endpoint applies the same rules, in `CliTokenAuthorizer`: the `ADMIN` token may do anything;
 a `TA` token may act only on courses the TA is assigned to (`course_tas`), and a course that does not exist
@@ -347,7 +344,9 @@ TA's course assignment.
 ### `POST /api/ta/problems/upload`
 `TaProblemController`. Upload a problem ZIP into the server's problem pool git repo. Content type:
 `multipart/form-data`. Authenticated with the CLI token (`Authorization: Bearer <cli token>`): the admin
-token may upload to any course, a TA token only to a course that TA is assigned to.
+token may upload to any course, a TA token only to a course that TA is assigned to. Up to 500MB
+(`spring.servlet.multipart.max-file-size`). All or nothing: the problems are swapped in and committed under
+the repo's lock, a failure part way restores them to the last commit, and identical problems make no commit.
 
 Form parts:
 
@@ -401,6 +400,16 @@ re-sent while the first is still running waits for it instead of racing it.
 | `PATCH /api/admin/courses/{code}/end-date?endDate=yyyy-MM-dd` | `changeenddate` | admin |
 | `POST` / `DELETE /api/admin/courses/{code}/students?email=` | `addstudent` / `removestudent` | admin |
 | `POST` / `DELETE /api/admin/courses/{code}/tas?email=` | `addta` (`setta`) / `removeta` | admin |
+| `PUT /api/admin/labs` (body: the lab file, `application/yaml`; it names the course) | `addlab` | admin; that course's TA |
+| `DELETE /api/admin/courses/{code}/labs/{lab}` | `cancellab` | admin; that course's TA |
+| `PATCH /api/admin/courses/{code}/labs/{lab}/problems/{problem}/language?language=` | `updateproblemlanguage` | admin; that course's TA |
+| `DELETE /api/admin/courses/{code}/problems/{problem}` (the course's problem pool) | `removeproblem` | admin; that course's TA |
+| `GET /api/admin/labs[?code=]` → `[{ code, section, labNumber, startDateTime }]` | `doctor --labs` | all of `code`'s labs (admin; its TA), or with none every lab still to come - in every course (admin), in the TA's own (TA) |
+| `GET /api/admin/courses/{code}/labs/{lab}/health` → `LabHealthReport` | `doctor --labs` | admin; that course's TA |
+
+`doctor --labs` lists the labs first and then checks them one request at a time, printing each as it
+finishes: every problem is graded by the judge, so one lab can take minutes, and a sweep longer still.
+`removeproblem` changes the pool every course using it shares; it refuses a name that is not one folder.
 
 `/export` answers `200` with the course.yml text (`text/yaml`): every course stored in the same student repo,
 exactly as the course.yml sync writes it. Its misses and refusals are JSON, so clients should accept both
