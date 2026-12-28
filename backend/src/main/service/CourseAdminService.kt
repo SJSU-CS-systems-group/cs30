@@ -56,7 +56,10 @@ open class CourseAdminService(
             add("  Student Git Repository: ${course.studentGitRepo}")
             add("  TAs: ${course.taEmails.sorted().joinToString(", ").ifEmpty { "(none)" }}")
             add("  Labs: ${course.labs.size}")
-            course.labs.forEach { add("    - Lab ${it.labNumber}: ${it.startDateTime} to ${it.endDateTime}") }
+            // Stored in UTC; shown where the course is taught, as in the course file.
+            course.labs.sortedBy { it.labNumber }.forEach {
+                add("    - Lab ${it.labNumber}: ${appTimeZoneService.toAppZone(it.startDateTime)} to ${appTimeZoneService.toAppZone(it.endDateTime)} (${appTimeZoneService.zone})")
+            }
             add("  Students enrolled: ${course.students.size}")
             course.students.forEach { add("    - $it") }
         }
@@ -129,6 +132,10 @@ open class CourseAdminService(
         } catch (e: Exception) {
             return AdminOperationResult.invalid("Error parsing the course file: ${e.message}")
         }
+        val languages = listOf(input.language).filter(String::isNotBlank) +
+            input.sections.flatMap { it.labs }.flatMap { it.problems }
+                .map { it.language?.takeIf(String::isNotBlank) ?: input.language }
+        refuseUnsupported(languages)?.let { return it }
         return withCourseFileLock(input.studentGitRepo) {
             val repoLines = mutableListOf<String>()
             try {
@@ -172,17 +179,23 @@ open class CourseAdminService(
      * its problems to exactly the file's. Times are where the course is taught; a problem with no
      * language takes the course's.
      */
-    open fun addLab(input: LabFileInput): AdminOperationResult = changeCourse(input.code) {
-        val language = courseRepository.findByCode(input.code)?.language.orEmpty()
+    open fun addLab(input: LabFileInput): AdminOperationResult {
+        val language = courseRepository.findByCode(input.code)?.language ?: return courseNotFound(input.code)
+        refuseUnsupported(input.problems.map { it.language?.takeIf(String::isNotBlank) ?: language })?.let { return it }
+        return changeCourse(input.code) { courseService.addLab(input.code, labFrom(input, language)) }
+    }
+
+    /** The lab [input] describes, in UTC; a problem without a language takes [courseLanguage]. */
+    private fun labFrom(input: LabFileInput, courseLanguage: String): ScheduledLab {
         val lab = ScheduledLab(
             labNumber = input.labNumber,
             startDateTime = appTimeZoneService.toUtc(input.startDateTime),
             endDateTime = appTimeZoneService.toUtc(input.endDateTime),
         )
         input.problems.forEach {
-            lab.addProblem(Problem(name = it.name, language = it.language?.takeIf(String::isNotBlank) ?: language, note = it.note))
+            lab.addProblem(Problem(name = it.name, language = it.language?.takeIf(String::isNotBlank) ?: courseLanguage, note = it.note))
         }
-        courseService.addLab(input.code, lab)
+        return lab
     }
 
     /** Removes a lab and its problems from the course. The problem pool is not touched. */
@@ -192,7 +205,7 @@ open class CourseAdminService(
     }
 
     open fun updateProblemLanguage(code: String, labNumber: Int, problemName: String, language: String): AdminOperationResult =
-        changeCourse(code) {
+        refuseUnsupported(listOf(language)) ?: changeCourse(code) {
             val course = courseRepository.findByCode(code) ?: return@changeCourse courseNotFoundChange(code)
             labService.updateProblemLanguage(course, labNumber, problemName, language)
         }
@@ -260,6 +273,13 @@ open class CourseAdminService(
         is CourseChange.Unchanged -> AdminOperationResult(messages = lines)
         is CourseChange.NotFound -> AdminOperationResult(errors = lines, outcome = AdminOutcome.NOT_FOUND)
         is CourseChange.Refused -> AdminOperationResult(errors = lines, outcome = AdminOutcome.REFUSED)
+    }
+
+    /** Refuses, before anything changes, languages no student could run or submit in; null when all are supported. */
+    private fun refuseUnsupported(languages: Collection<String>): AdminOperationResult? {
+        val refused = languages.filterNot(SupportedLanguages::isSupported).distinct()
+        if (refused.isEmpty()) return null
+        return AdminOperationResult(errors = refused.map(SupportedLanguages::refusal), outcome = AdminOutcome.INVALID)
     }
 
     private fun courseNotFoundChange(code: String) =

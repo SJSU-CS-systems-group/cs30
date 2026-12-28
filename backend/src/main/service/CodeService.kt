@@ -56,8 +56,8 @@ open class CodeService(
             }
 
             val language = request.language ?: course.language
-            val extension = getExtension(language)
-            val judgeLanguage = mapToJudgeLanguage(language)
+            val extension = SupportedLanguages.extension(language)
+            val judgeLanguage = SupportedLanguages.judgeName(language)
 
             // Judge first so the result can be saved alongside the code with one shared timestamp.
             val judgeResult = try {
@@ -146,7 +146,7 @@ open class CodeService(
 
             // Determine language (from request or course default)
             val language = request.language ?: course.language
-            val judgeLanguage = mapToJudgeLanguage(language)
+            val judgeLanguage = SupportedLanguages.judgeName(language)
 
             return try {
                 val judgeResult = judgeService.run(
@@ -229,28 +229,6 @@ open class CodeService(
         judgeResult.testcases.isEmpty() ->
             "No test cases were run — this problem may have no sample tests, or its test data may be misconfigured"
         else -> "Code executed successfully"
-    }
-
-    private fun getExtension(language: String): String {
-        return when (language.lowercase()) {
-            "java" -> "java"
-            "python" -> "py"
-            "c" -> "c"
-            "c++", "cpp" -> "cpp"
-            "javascript", "js" -> "js"
-            else -> "txt"
-        }
-    }
-
-    private fun mapToJudgeLanguage(language: String): String {
-        return when (language.lowercase()) {
-            "java" -> "java"
-            "python" -> "python"
-            "c" -> "c"
-            "c++", "cpp" -> "cpp"
-            "javascript", "js" -> "javascript"
-            else -> language.lowercase()
-        }
     }
 
     /**

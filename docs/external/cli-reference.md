@@ -222,7 +222,7 @@ These change the **database** (the course's copy of the problem), not the pool. 
 | `--course-code <code>` | yes | the course's unique code, e.g. `CS30-SU26-S1` |
 | `--lab <int>` | yes | lab number |
 | `--problem-name <name>` | yes | |
-| `--language <str>` | yes | e.g. `python`, `java`, `cpp` |
+| `--language <str>` | yes | one of `java`, `python`, `c`, `cpp` (or `c++`), `javascript` (or `js`), in any case; anything else is refused |
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar updateproblemlanguage \

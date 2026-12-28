@@ -176,7 +176,7 @@ What the fields mean:
 
 - `startDate`, `endDate` — `yyyy-MM-dd`.
 - `studentGitRepo`, `problemGitRepo` — filesystem paths to the two git repos. Optional, but you'll almost always set them. If set, the tool initializes the repos and drops a copy of the course file into the student repo.
-- `language` — the default problem language. A problem with no `language` of its own uses this.
+- `language` — the default problem language. A problem with no `language` of its own uses this. A language is one of `java`, `python`, `c`, `cpp` (or `c++`), `javascript` (or `js`), in any case; a file naming any other, or a problem left with no language at all, is refused and nothing changes.
 - `sections[]` — each is its own course. It has:
   - a `code`, which is unique across the server (e.g. `CS30-SU26-S1`) and is what you pass to `--course-code` in the other commands;
   - a `number`, which names the `section_N` folder its students' work is stored in, so it must be unique among the sections sharing the student repo and cannot change once loaded;

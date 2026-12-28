@@ -1,8 +1,10 @@
 import com.cs30.server.dto.AdminOutcome
 import com.cs30.server.dto.CourseInput
 import com.cs30.server.dto.LabFileInput
+import com.cs30.server.dto.LabInput
 import com.cs30.server.dto.LabRef
 import com.cs30.server.dto.ProblemInput
+import com.cs30.server.dto.SectionInput
 import com.cs30.server.models.Course
 import com.cs30.server.models.Problem
 import com.cs30.server.models.ScheduledLab
@@ -81,6 +83,22 @@ class CourseAdminServiceTest {
         assertEquals("Course: CS30-F26-S1 (Section 1)", result.messages.first())
         assertTrue(result.messages.contains("    - amy@sjsu.edu"), result.messages.toString())
         assertTrue(result.errors.isEmpty())
+    }
+
+    @Test
+    fun `findCourse shows lab times where the course is taught, not in UTC`() {
+        val course = course("CS30-F26-S1").apply {
+            addLab(ScheduledLab(labNumber = 1, startDateTime = LocalDateTime.of(2026, 12, 27, 18, 0), endDateTime = LocalDateTime.of(2026, 12, 27, 20, 0)))
+        }
+        every { courseRepository.findByCode("CS30-F26-S1") } returns course
+
+        val result = service.findCourse("CS30-F26-S1")
+
+        // Los Angeles is eight hours behind UTC in December.
+        assertTrue(
+            result.messages.contains("    - Lab 1: 2026-12-27T10:00 to 2026-12-27T12:00 (America/Los_Angeles)"),
+            result.messages.toString(),
+        )
     }
 
     @Test
@@ -256,6 +274,52 @@ class CourseAdminServiceTest {
     }
 
     @Test
+    fun `a course file with an unsupported language is invalid and changes nothing`() {
+        val input = courseInput().copy(
+            language = "Python",
+            sections = listOf(
+                SectionInput(
+                    code = "CS30-F26-S1", number = 1,
+                    labs = listOf(
+                        LabInput(
+                            number = 1,
+                            startDateTime = LocalDateTime.of(2026, 10, 1, 10, 0),
+                            endDateTime = LocalDateTime.of(2026, 10, 1, 11, 0),
+                            problems = listOf(ProblemInput("a"), ProblemInput("b", language = "Rust")),
+                        )
+                    ),
+                )
+            ),
+        )
+        every { courseYamlService.parse("yaml") } returns input
+
+        val result = service.applyCourseFile("yaml")
+
+        assertEquals(AdminOutcome.INVALID, result.outcome)
+        assertEquals(listOf("Unknown language 'Rust'; use one of: java, python, c, cpp, javascript"), result.errors)
+        verify(exactly = 0) { gitService.initGitRepo(any()) }
+        verify(exactly = 0) { courseService.applyCourseFile(any()) }
+    }
+
+    @Test
+    fun `a course file whose problems have no language anywhere is invalid`() {
+        val input = courseInput().copy(
+            sections = listOf(
+                SectionInput(
+                    code = "CS30-F26-S1", number = 1,
+                    labs = listOf(LabInput(1, LocalDateTime.of(2026, 10, 1, 10, 0), LocalDateTime.of(2026, 10, 1, 11, 0), listOf(ProblemInput("a")))),
+                )
+            ),
+        )
+        every { courseYamlService.parse("yaml") } returns input
+
+        val result = service.applyCourseFile("yaml")
+
+        assertEquals(AdminOutcome.INVALID, result.outcome)
+        assertTrue(result.errors.single().startsWith("No language given"), result.errors.toString())
+    }
+
+    @Test
     fun `a course file that does not check out is refused`() {
         val input = courseInput()
         every { courseYamlService.parse("yaml") } returns input
@@ -318,6 +382,50 @@ class CourseAdminServiceTest {
         // Los Angeles is seven hours behind UTC in October.
         assertEquals(LocalDateTime.of(2026, 10, 1, 17, 0), lab.captured.startDateTime)
         assertEquals(listOf("Python", "Java"), lab.captured.problems.map { it.language })
+    }
+
+    @Test
+    fun `addLab refuses a language no student could use, and changes nothing`() {
+        every { courseRepository.findByCode("CS30-F26-S1") } returns course("CS30-F26-S1").apply { language = "Python" }
+
+        val result = service.addLab(
+            LabFileInput(
+                code = "CS30-F26-S1", labNumber = 2,
+                startDateTime = LocalDateTime.of(2026, 10, 1, 10, 0),
+                endDateTime = LocalDateTime.of(2026, 10, 1, 11, 15),
+                problems = listOf(ProblemInput("plain"), ProblemInput("odd", language = "xxx")),
+            )
+        )
+
+        assertEquals(AdminOutcome.INVALID, result.outcome)
+        assertEquals(listOf("Unknown language 'xxx'; use one of: java, python, c, cpp, javascript"), result.errors)
+        verify(exactly = 0) { courseService.addLab(any(), any()) }
+    }
+
+    @Test
+    fun `addLab for a course that does not exist is not found`() {
+        every { courseRepository.findByCode("CS99") } returns null
+
+        val result = service.addLab(
+            LabFileInput(code = "CS99", labNumber = 1, startDateTime = LocalDateTime.of(2026, 10, 1, 10, 0), endDateTime = LocalDateTime.of(2026, 10, 1, 11, 0))
+        )
+
+        assertEquals(AdminOutcome.NOT_FOUND, result.outcome)
+        verify(exactly = 0) { courseService.addLab(any(), any()) }
+    }
+
+    @Test
+    fun `updateProblemLanguage accepts any case of a supported language and refuses others before looking anything up`() {
+        val course = course("CS30-F26-S1")
+        every { courseRepository.findByCode("CS30-F26-S1") } returns course
+        every { labService.updateProblemLanguage(course, 1, "babyshark", "C++") } returns CourseChange.Changed("Updated")
+
+        assertEquals(AdminOutcome.DONE, service.updateProblemLanguage("CS30-F26-S1", 1, "babyshark", "C++").outcome)
+
+        val refused = service.updateProblemLanguage("CS30-F26-S1", 1, "babyshark", "xxx")
+        assertEquals(AdminOutcome.INVALID, refused.outcome)
+        assertEquals(listOf("Unknown language 'xxx'; use one of: java, python, c, cpp, javascript"), refused.errors)
+        verify(exactly = 0) { labService.updateProblemLanguage(any(), any(), any(), "xxx") }
     }
 
     @Test
