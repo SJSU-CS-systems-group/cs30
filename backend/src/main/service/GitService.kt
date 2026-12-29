@@ -473,7 +473,8 @@ open class GitService(
     /**
      * Appends one CSV row to the student's daily activity log:
      * section_{section}/ActivityLogs/{date}/{studentEmail}_{date}_activity.csv
-     * One file per student per day; the token column distinguishes login sessions.
+     * One file per student per day; the token column (TOKEN@IP) distinguishes
+     * login sessions and records where each event came from.
      */
     fun appendActivityLog(
         repoPath: String,

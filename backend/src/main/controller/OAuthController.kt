@@ -171,10 +171,13 @@ class OAuthController(
     }
 
     @PostMapping("/api/logout")
-    fun apiLogout(@RequestHeader("Authorization") authHeader: String?): ResponseEntity<Void> {
+    fun apiLogout(
+        @RequestHeader("Authorization") authHeader: String?,
+        request: HttpServletRequest,
+    ): ResponseEntity<Void> {
         val token = identityService.token(authHeader)
         if (token.isNotBlank()) {
-            tokenStore.revokeByToken(token)
+            tokenStore.revokeByToken(token, request.remoteAddr)
         }
         return ResponseEntity.ok().build()
     }
@@ -186,13 +189,14 @@ class OAuthController(
         // on-unload beacon call passes the same token as a query param instead — same
         // credential either way, this is just an alternate transport for it.
         @RequestParam("token", required = false) tokenParam: String?,
-        session: HttpSession
+        session: HttpSession,
+        request: HttpServletRequest,
     ): ResponseEntity<Void> {
         val resolvedHeader = authHeader ?: tokenParam?.takeIf { it.isNotBlank() }?.let { "Bearer $it" }
         val token = identityService.token(resolvedHeader)
         val email = identityService.resolve(resolvedHeader)
         log.info("[web-logout] email={}", email)
-        if (token.isNotBlank()) tokenStore.revokeByToken(token)
+        if (token.isNotBlank()) tokenStore.revokeByToken(token, request.remoteAddr)
         try {
             session.invalidate()
         } catch (e: Exception) {

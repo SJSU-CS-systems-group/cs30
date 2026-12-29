@@ -3,6 +3,7 @@ package com.cs30.server.controller
 import com.cs30.server.service.ActivityLogService
 import com.cs30.server.service.StudentIdentityService
 import data.LockdownViolation
+import jakarta.servlet.http.HttpServletRequest
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -22,6 +23,7 @@ class ActivityController(
         @RequestParam("problem", required = false) problem: String?,
         @RequestBody violation: LockdownViolation,
         @RequestHeader("Authorization", required = false) auth: String?,
+        request: HttpServletRequest,
     ): ResponseEntity<Void> {
         val problemLabel = problem?.takeIf { it.isNotBlank() } ?: "-"
         logger.info("[ACTIVITY-EVENT] POST /api/activity/event problem={}", problemLabel)
@@ -38,7 +40,7 @@ class ActivityController(
         val token = identity.token(auth)
         logger.info("   platform={}, problem={}", platform, problemLabel)
         // Best-effort: a git write failure here shouldn't crash the student's live lockdown UI.
-        runCatching { activityLogService.recordEvent(email, token, problem.orEmpty(), violation, platform) }
+        runCatching { activityLogService.recordEvent(email, token, request.remoteAddr, problem.orEmpty(), violation, platform) }
             .onFailure { logger.error("[ACTIVITY-EVENT] recordEvent failed: {}", it.message) }
         logger.info("[ACTIVITY-EVENT] Recorded: {} - {} (problem={})", violation.kind, violation.detail, problemLabel)
         return ResponseEntity.accepted().build()
