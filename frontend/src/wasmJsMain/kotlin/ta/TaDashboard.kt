@@ -20,11 +20,13 @@ import data.TaUser
 import editor.HttpLabTimeService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import lockdown.defaultReporterBaseUrl
 
 internal val TaGreen = Color(0xFF2E7D32)
+
+private const val SECTIONS_REFRESH_MS = 5_000L
+private const val HEARTBEAT_MS = 5 * 60_000L
 
 private enum class DashboardScreen {
     SECTIONS, STUDENTS, LABS, LAB_PROBLEMS, ACTIVITY_LOG
@@ -54,26 +56,18 @@ fun TaDashboard(ta: TaUser, onLogout: () -> Unit) {
     }
 
     // Fetches sections and refreshes selectedSection to match; shared by the poll loop below and
-    // the manual refresh button so both go through the exact same refresh path.
+    // the manual refresh button so both go through the exact same refresh path. Throws on failure -
+    // each caller decides how to absorb it.
     val refreshSections: suspend () -> Unit = {
-        try {
-            sections = service.getSections()
-            // Update selected section if we have one
-            if (selectedSection != null) {
-                selectedSection = sections.find { it.courseId == selectedSection!!.courseId }
-            }
-        } catch (e: Exception) {
-            // Ignore errors
+        sections = service.getSections()
+        // Update selected section if we have one
+        if (selectedSection != null) {
+            selectedSection = sections.find { it.courseId == selectedSection!!.courseId }
         }
     }
 
     // Refresh sections data
-    LaunchedEffect(Unit) {
-        while (true) {
-            refreshSections()
-            delay(5000)
-        }
-    }
+    LaunchedEffect(Unit) { pollEvery(SECTIONS_REFRESH_MS) { refreshSections() } }
 
     val clearTokenAndLogout: () -> Unit = {
         ApiToken.value = null
@@ -87,17 +81,11 @@ fun TaDashboard(ta: TaUser, onLogout: () -> Unit) {
     // kicks the TA back to the login screen instead of leaving a dead token behind. Checks
     // immediately on mount too, since a session restored from localStorage after a page refresh
     // (see main.kt) needs to be validated right away rather than trusted for a full interval.
+    // A transient network failure is skipped by pollEvery - never a logout. Logging out swaps TaApp
+    // to the login screen, which disposes this dashboard and cancels the loop.
     LaunchedEffect(Unit) {
-        while (true) {
-            try {
-                if (!service.checkSession().hasActiveSession) {
-                    clearTokenAndLogout()
-                    return@LaunchedEffect
-                }
-            } catch (e: Exception) {
-                // Transient network failure - don't log out over it, just retry next heartbeat.
-            }
-            delay(5 * 60 * 1000)
+        pollEvery(HEARTBEAT_MS) {
+            if (!service.checkSession().hasActiveSession) clearTokenAndLogout()
         }
     }
 
@@ -204,7 +192,15 @@ fun TaDashboard(ta: TaUser, onLogout: () -> Unit) {
                     TaStudentsScreen(
                         section = selectedSection!!,
                         service = service,
-                        onRefresh = { CoroutineScope(Dispatchers.Default).launch { refreshSections() } },
+                        onRefresh = {
+                            CoroutineScope(Dispatchers.Default).launch {
+                                try {
+                                    refreshSections()
+                                } catch (e: Throwable) {
+                                    // Failed manual refresh - the poll loop retries within SECTIONS_REFRESH_MS
+                                }
+                            }
+                        },
                         onViewActivityLog = { studentEmail ->
                             selectedStudentEmail = studentEmail
                             currentScreen = DashboardScreen.ACTIVITY_LOG

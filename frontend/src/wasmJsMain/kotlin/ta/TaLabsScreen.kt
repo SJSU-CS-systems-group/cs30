@@ -18,9 +18,10 @@ import data.TaSectionInfo
 import kotlinx.coroutines.launch
 import editor.LabTimerChip
 import editor.LabTimeService
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 
 private val PROBLEMS_BUTTON_WIDTH = 120.dp
+private const val LAB_TIMER_REFRESH_MS = 60_000L
 
 @Composable
 fun TaLabsScreen(
@@ -53,22 +54,18 @@ fun TaLabsScreen(
     }
 
     LaunchedEffect(labs) {
-        while (true) {
-            try {
-                val timers = mutableMapOf<String, Long?>()
-                for (lab in labs) {
-                    try {
-                        val remaining = labTimeService.fetchRemainingMs(lab.courseId, lab.labNumber)
-                        timers[lab.labId] = remaining
-                    } catch (e: Exception) {
-                        // Silently skip labs with fetch errors
-                    }
+        pollEvery(LAB_TIMER_REFRESH_MS) {
+            val timers = mutableMapOf<String, Long?>()
+            for (lab in labs) {
+                try {
+                    timers[lab.labId] = labTimeService.fetchRemainingMs(lab.courseId, lab.labNumber)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // Throwable: on wasm a rejected fetch is a JsException. Skip just this lab.
                 }
-                labTimers = timers
-            } catch (e: Exception) {
-                // Outer error — continue trying
             }
-            delay(60_000)
+            labTimers = timers
         }
     }
 
