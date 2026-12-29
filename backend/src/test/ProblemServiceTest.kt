@@ -40,8 +40,6 @@ class ProblemServiceTest {
             id = "course-ta",
             code = "CS-103",
             section = 1,
-            year = 2024,
-            semester = "Fall",
             language = "Java",
             problemGitRepo = problemGitRepo,
             taEmails = mutableSetOf("ta@sjsu.edu"),
@@ -64,8 +62,6 @@ class ProblemServiceTest {
             id = "course-1",
             code = "CS-101",
             section = 1,
-            year = 2024,
-            semester = "Fall",
             language = "Java",
             problemGitRepo = problemGitRepo
         )
@@ -90,8 +86,6 @@ class ProblemServiceTest {
             id = "course-2",
             code = "CS-102",
             section = 1,
-            year = 2024,
-            semester = "Fall",
             language = "Java"
         )
         course.students.add("student@sjsu.edu")

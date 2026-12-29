@@ -71,7 +71,7 @@ class CanvasSyncControllerTest {
         studentEmails = listOf("a@example.com"),
     )
 
-    private val labQuery = "code=CS30&year=2026&semester=Spring&section=1&lab=1"
+    private val labQuery = "code=CS30-S1&lab=1"
 
     @BeforeEach
     fun reset() {
@@ -87,7 +87,7 @@ class CanvasSyncControllerTest {
     private fun taAssignedTo(vararg sections: Int) {
         every { courseRepository.findByTaEmail("ta@example.com") } returns sections.map {
             Course(
-                code = "CS30", section = it, year = 2026, semester = "Spring",
+                code = "CS30-S$it", section = it,
                 taEmails = mutableSetOf("ta@example.com"),
             )
         }
@@ -97,7 +97,7 @@ class CanvasSyncControllerTest {
     private fun taSectionWithStudents(vararg emails: String) {
         every { courseRepository.findByTaEmail("ta@example.com") } returns listOf(
             Course(
-                code = "CS30", section = 1, year = 2026, semester = "Spring",
+                code = "CS30", section = 1,
                 taEmails = mutableSetOf("ta@example.com"), students = emails.toMutableSet(),
             )
         )
@@ -112,7 +112,7 @@ class CanvasSyncControllerTest {
         mvc.get("/api/admin/canvas/lab?$labQuery") { header("Authorization", "Bearer junk") }.andExpect {
             status { isUnauthorized() }
         }
-        verify(exactly = 0) { canvasSyncService.labPlan(any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { canvasSyncService.labPlan(any(), any()) }
     }
 
     @Test
@@ -129,12 +129,12 @@ class CanvasSyncControllerTest {
 
         mvc.get("/api/admin/canvas/lab?$labQuery") { header("Authorization", "Bearer ta") }.andExpect {
             status { isForbidden() }
-            jsonPath("$.error") { value("This token is not the TA for CS30 section 1 (Spring 2026)") }
+            jsonPath("$.error") { value("This token is not the TA for CS30-S1") }
         }
-        verify(exactly = 0) { canvasSyncService.labPlan(any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { canvasSyncService.labPlan(any(), any()) }
 
         taAssignedTo(1, 2)
-        every { canvasSyncService.labPlan("CS30", 2026, "Spring", 1, 1) } returns plan
+        every { canvasSyncService.labPlan("CS30-S1", 1) } returns plan
 
         mvc.get("/api/admin/canvas/lab?$labQuery") { header("Authorization", "Bearer ta") }.andExpect {
             status { isOk() }
@@ -153,7 +153,7 @@ class CanvasSyncControllerTest {
 
     @Test
     fun `the admin gets the plan in the shape the CLI parses`() {
-        every { canvasSyncService.labPlan("CS30", 2026, "Spring", 1, 1) } returns plan
+        every { canvasSyncService.labPlan("CS30-S1", 1) } returns plan
 
         mvc.get("/api/admin/canvas/lab?$labQuery") { header("Authorization", "Bearer admin") }.andExpect {
             status { isOk() }
@@ -170,18 +170,18 @@ class CanvasSyncControllerTest {
 
     @Test
     fun `a missing course or lab is a 404 carrying the service's message`() {
-        every { canvasSyncService.labPlan("CS30", 2026, "Spring", 1, 1) } throws
-            IllegalArgumentException("Lab 1 not found in CS30 section 1. Labs: (none)")
+        every { canvasSyncService.labPlan("CS30-S1", 1) } throws
+            IllegalArgumentException("Lab 1 not found in CS30-S1. Labs: (none)")
 
         mvc.get("/api/admin/canvas/lab?$labQuery") { header("Authorization", "Bearer admin") }.andExpect {
             status { isNotFound() }
-            jsonPath("$.error") { value("Lab 1 not found in CS30 section 1. Labs: (none)") }
+            jsonPath("$.error") { value("Lab 1 not found in CS30-S1. Labs: (none)") }
         }
     }
 
     @Test
     fun `submissions come back as a flat list with the student's email`() {
-        every { canvasSyncService.bestSubmissions("CS30", 2026, "Spring", 1, 1, "babyshark") } returns listOf(
+        every { canvasSyncService.bestSubmissions("CS30-S1", 1, "babyshark") } returns listOf(
             StudentBestSubmission(
                 "a@example.com",
                 BestSubmission(7, 10, "submission-2026-07-27T21-39-23.py", "print(1)\n", "2026-07-27T21-39-23"),
@@ -340,32 +340,30 @@ class CanvasSyncControllerTest {
         }.andExpect {
             status { isForbidden() }
         }
-        verify(exactly = 0) { canvasSyncService.bestSubmissions(any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { canvasSyncService.bestSubmissions(any(), any(), any()) }
 
-        every { canvasSyncService.bestSubmissions("CS30", 2026, "Spring", 1, 1, "nope") } throws
-            IllegalArgumentException("Problem 'nope' is not in lab 1 of CS30 section 1. Problems: babyshark")
+        every { canvasSyncService.bestSubmissions("CS30-S1", 1, "nope") } throws
+            IllegalArgumentException("Problem 'nope' is not in lab 1 of CS30-S1. Problems: babyshark")
 
         mvc.get("/api/admin/canvas/lab/submissions?$labQuery&problem=nope") {
             header("Authorization", "Bearer admin")
         }.andExpect {
             status { isNotFound() }
-            jsonPath("$.error") { value("Problem 'nope' is not in lab 1 of CS30 section 1. Problems: babyshark") }
+            jsonPath("$.error") { value("Problem 'nope' is not in lab 1 of CS30-S1. Problems: babyshark") }
         }
     }
 
     @Test
     fun `the admin lists the courses a query fits, over every course, in the shape the CLI parses`() {
-        every { canvasSyncService.findCourses(CourseQuery("cs3", null, "spr", null), null) } returns
-            listOf(CourseRef("CS30", 2026, "Spring", 1), CourseRef("CS30", 2026, "Spring", 2))
+        every { canvasSyncService.findCourses(CourseQuery("cs3"), null) } returns
+            listOf(CourseRef("CS30-S26-S1", 1), CourseRef("CS30-S26-S2", 2))
 
-        mvc.get("/api/admin/canvas/courses?code=cs3&semester=spr") {
+        mvc.get("/api/admin/canvas/courses?code=cs3") {
             header("Authorization", "Bearer admin")
         }.andExpect {
             status { isOk() }
             jsonPath("$.length()") { value(2) }
-            jsonPath("$[0].code") { value("CS30") }
-            jsonPath("$[0].year") { value(2026) }
-            jsonPath("$[0].semester") { value("Spring") }
+            jsonPath("$[0].code") { value("CS30-S26-S1") }
             jsonPath("$[0].section") { value(1) }
             jsonPath("$[1].section") { value(2) }
         }
@@ -385,7 +383,7 @@ class CanvasSyncControllerTest {
     @Test
     fun `active=true asks for the courses that have not ended`() {
         every { canvasSyncService.findCourses(CourseQuery(active = true), null) } returns
-            listOf(CourseRef("CS46A", 2026, "Fall", 1))
+            listOf(CourseRef("CS46A", 1))
 
         mvc.get("/api/admin/canvas/courses?active=true") { header("Authorization", "Bearer admin") }.andExpect {
             status { isOk() }

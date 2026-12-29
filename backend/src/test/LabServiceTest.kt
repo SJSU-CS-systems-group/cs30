@@ -32,8 +32,6 @@ class LabServiceTest {
             id = "course-1",
             code = "CS-101",
             section = 1,
-            year = 2024,
-            semester = "Fall",
             problemGitRepo = "/repos/problems",
             language = language
         )

@@ -91,21 +91,20 @@ class CanvasCliTest {
 
     private fun mirror() = Submissions2Canvas(cs30, canvas).apply {
         cli = this@CanvasCliTest.cli
-        code = "CS30"; year = 2026; semester = "Spring"; section = 1; lab = 1
+        code = "CS30"; lab = 1
         canvasCourse = "123"
     }
 
     private fun create() = Course2Canvas(cs30, canvas).apply {
         cli = this@CanvasCliTest.cli
-        code = "CS30"; year = 2026; semester = "Spring"; section = 1; lab = 1
+        code = "CS30"; lab = 1
         canvasCourse = "123"
     }
 
     /** The fully spelled-out course fits itself alone; the fragment tests stub their own. */
     @BeforeEach
     fun cs30Stubs() {
-        every { cs30.findCourses(CourseQuery("CS30", 2026, "Spring", 1)) } returns
-            listOf(CourseRef("CS30", 2026, "Spring", 1))
+        every { cs30.findCourses(CourseQuery("CS30")) } returns listOf(CourseRef("CS30", 1))
         every { cs30.studentOverrides() } returns emptyList()
     }
 
@@ -131,8 +130,7 @@ class CanvasCliTest {
     private fun mirrorSpec() = CommandLine(Submissions2Canvas(mockk(relaxed = true), mockk(relaxed = true)))
 
     private val required = arrayOf(
-        "--cs30-course-code", "CS30", "--cs30-year", "2026", "--cs30-semester", "Fall",
-        "--cs30-section", "1", "--cs30-lab", "1", "--canvas-course", "123",
+        "--cs30-course-code", "CS30", "--cs30-lab", "1", "--canvas-course", "123",
     )
 
     @Test
@@ -170,8 +168,7 @@ class CanvasCliTest {
     fun `force defaults to false and can be negated`() {
         val cmd = spec()
         cmd.parseArgs(
-            "--cs30-course-code", "CS30", "--cs30-year", "2026", "--cs30-semester", "Fall",
-            "--cs30-section", "1", "--cs30-lab", "1", "--canvas-course", "123", "--force",
+            "--cs30-course-code", "CS30", "--cs30-lab", "1", "--canvas-course", "123", "--force",
         )
         assertEquals(true, cmd.getCommand<Course2Canvas>().force)
     }
@@ -199,8 +196,7 @@ class CanvasCliTest {
     fun `optional canvas section rubric and group are parsed`() {
         val cmd = spec()
         cmd.parseArgs(
-            "--cs30-course-code", "CS30", "--cs30-year", "2026", "--cs30-semester", "Fall",
-            "--cs30-section", "2", "--cs30-lab", "3", "--canvas-course", "practice",
+            "--cs30-course-code", "CS30-S2", "--cs30-lab", "3", "--canvas-course", "practice",
             "--canvas-section", "Section 2", "--rubric", "Lab Rubric",
             "--assignment-group", "labs",
         )
@@ -218,24 +214,17 @@ class CanvasCliTest {
         cmd.parseArgs("--cs30-course-code", "cs3", "--cs30-lab", "2", "--canvas-course", "practice")
         val command = cmd.getCommand<Submissions2Canvas>()
         assertEquals("cs3", command.code)
-        assertNull(command.year, "an omitted year must not filter on 0")
-        assertNull(command.semester)
-        assertNull(command.section, "an omitted section must not filter on 0")
         assertEquals(2, command.lab)
         assertEquals("practice", command.canvasCourse)
     }
 
     @Test
-    fun `submissions2canvas narrowing options are parsed when given`() {
-        val cmd = mirrorSpec()
-        cmd.parseArgs(
-            "--cs30-course-code", "cs30", "--cs30-year", "2026", "--cs30-semester", "fa",
-            "--cs30-section", "2", "--cs30-lab", "1", "--canvas-course", "123",
-        )
-        val command = cmd.getCommand<Submissions2Canvas>()
-        assertEquals(2026, command.year)
-        assertEquals("fa", command.semester)
-        assertEquals(2, command.section)
+    fun `the old year, semester and section options are gone`() {
+        for (option in listOf("--cs30-year", "--cs30-semester", "--cs30-section")) {
+            assertThrows(picocli.CommandLine.UnmatchedArgumentException::class.java, {
+                mirrorSpec().parseArgs("--cs30-course-code", "cs30", "--cs30-lab", "1", "--canvas-course", "123", option, "1")
+            }, option)
+        }
     }
 
     @Test
@@ -246,9 +235,14 @@ class CanvasCliTest {
     }
 
     @Test
-    fun `course2canvas still spells out the whole cs30 course`() {
+    fun `course2canvas names the cs30 course by its code alone`() {
+        val command = spec().apply {
+            parseArgs("--cs30-course-code", "CS30-F26-S1", "--cs30-lab", "1", "--canvas-course", "123")
+        }.getCommand<Course2Canvas>()
+        assertEquals("CS30-F26-S1", command.code)
+
         assertThrows(MissingParameterException::class.java) {
-            spec().parseArgs("--cs30-course-code", "CS30", "--cs30-lab", "1", "--canvas-course", "123")
+            spec().parseArgs("--cs30-lab", "1", "--canvas-course", "123")
         }
     }
 
@@ -519,18 +513,18 @@ class CanvasCliTest {
 
     @Test
     fun `a dry run reads the submissions once per problem and posts nothing`() {
-        every { cs30.labPlan("CS30", 2026, "Spring", 1, 1) } returns plan
-        every { cs30.bestSubmissions("CS30", 2026, "Spring", 1, 1, "babyshark") } returns listOf(
+        every { cs30.labPlan("CS30", 1) } returns plan
+        every { cs30.bestSubmissions("CS30", 1, "babyshark") } returns listOf(
             StudentBestSubmission("amy@sjsu.edu", submission()),
             StudentBestSubmission("bob@sjsu.edu", submission()),
             StudentBestSubmission("cat@sjsu.edu", submission()),
         )
-        every { cs30.bestSubmissions("CS30", 2026, "Spring", 1, 1, "tenkinds") } returns emptyList()
+        every { cs30.bestSubmissions("CS30", 1, "tenkinds") } returns emptyList()
 
         assertEquals(0, mirror().call())
 
-        verify(exactly = 1) { cs30.bestSubmissions("CS30", 2026, "Spring", 1, 1, "babyshark") }
-        verify(exactly = 1) { cs30.bestSubmissions("CS30", 2026, "Spring", 1, 1, "tenkinds") }
+        verify(exactly = 1) { cs30.bestSubmissions("CS30", 1, "babyshark") }
+        verify(exactly = 1) { cs30.bestSubmissions("CS30", 1, "tenkinds") }
         verify(exactly = 0) { canvas.postSubmissionComment(any(), any(), any(), any()) }
         assertTrue(out.contains("  would comment for amy@sjsu.edu (7/10)"), out.toString())
         assertTrue(out.contains("  would comment for bob@sjsu.edu (7/10)"), out.toString())
@@ -543,12 +537,12 @@ class CanvasCliTest {
 
     @Test
     fun `a submission already mirrored is up to date, and a real run posts the rest`() {
-        every { cs30.labPlan("CS30", 2026, "Spring", 1, 1) } returns plan
-        every { cs30.bestSubmissions("CS30", 2026, "Spring", 1, 1, "babyshark") } returns listOf(
+        every { cs30.labPlan("CS30", 1) } returns plan
+        every { cs30.bestSubmissions("CS30", 1, "babyshark") } returns listOf(
             StudentBestSubmission("amy@sjsu.edu", submission()),
             StudentBestSubmission("bob@sjsu.edu", submission()),
         )
-        every { cs30.bestSubmissions("CS30", 2026, "Spring", 1, 1, "tenkinds") } returns emptyList()
+        every { cs30.bestSubmissions("CS30", 1, "tenkinds") } returns emptyList()
         every { canvas.listSubmissions(7, 10) } returns listOf(
             CanvasSubmission(
                 id = 1, userId = 1,
@@ -573,7 +567,7 @@ class CanvasCliTest {
 
     @Test
     fun `a refusal from the server stops the command before Canvas is touched`() {
-        every { cs30.labPlan("CS30", 2026, "Spring", 1, 1) } throws
+        every { cs30.labPlan("CS30", 1) } throws
             Cs30ApiException("the server rejected the CLI token: Valid CLI token required")
 
         assertEquals(1, mirror().call())
@@ -594,11 +588,11 @@ class CanvasCliTest {
             CanvasUser(id = 2, name = "Bob", loginId = "BOB@sjsu.edu"),
             CanvasUser(id = 3, name = "Cat", email = "cat.personal@example.com", sisUserId = "000123456"),
         )
-        every { cs30.labPlan("CS30", 2026, "Spring", 1, 1) } returns plan
-        every { cs30.bestSubmissions("CS30", 2026, "Spring", 1, 1, "babyshark") } returns listOf(
+        every { cs30.labPlan("CS30", 1) } returns plan
+        every { cs30.bestSubmissions("CS30", 1, "babyshark") } returns listOf(
             StudentBestSubmission("cat@sjsu.edu", submission()),
         )
-        every { cs30.bestSubmissions("CS30", 2026, "Spring", 1, 1, "tenkinds") } returns emptyList()
+        every { cs30.bestSubmissions("CS30", 1, "tenkinds") } returns emptyList()
 
         assertEquals(0, mirror().call())
 
@@ -611,11 +605,11 @@ class CanvasCliTest {
     fun `a stale override warns instead of falling back to the email`() {
         // Amy's email would match her Canvas account, but the override stays authoritative.
         every { cs30.studentOverrides() } returns listOf(StudentOverrideDto("amy@sjsu.edu", "000000000"))
-        every { cs30.labPlan("CS30", 2026, "Spring", 1, 1) } returns plan
-        every { cs30.bestSubmissions("CS30", 2026, "Spring", 1, 1, "babyshark") } returns listOf(
+        every { cs30.labPlan("CS30", 1) } returns plan
+        every { cs30.bestSubmissions("CS30", 1, "babyshark") } returns listOf(
             StudentBestSubmission("amy@sjsu.edu", submission()),
         )
-        every { cs30.bestSubmissions("CS30", 2026, "Spring", 1, 1, "tenkinds") } returns emptyList()
+        every { cs30.bestSubmissions("CS30", 1, "tenkinds") } returns emptyList()
 
         assertEquals(0, mirror().call())
 
@@ -631,7 +625,7 @@ class CanvasCliTest {
 
     @Test
     fun `an older server without the overrides endpoint reads as one clear error`() {
-        every { cs30.labPlan("CS30", 2026, "Spring", 1, 1) } returns plan
+        every { cs30.labPlan("CS30", 1) } returns plan
         // What the client's mapper actually throws on the web app's HTML.
         val notJson = assertThrows(JacksonException::class.java) {
             jacksonObjectMapper().readValue<Map<String, String>>("<html>")
@@ -645,8 +639,8 @@ class CanvasCliTest {
 
     @Test
     fun `a server error while reading submissions is reported`() {
-        every { cs30.labPlan("CS30", 2026, "Spring", 1, 1) } returns plan
-        every { cs30.bestSubmissions("CS30", 2026, "Spring", 1, 1, "babyshark") } throws
+        every { cs30.labPlan("CS30", 1) } returns plan
+        every { cs30.bestSubmissions("CS30", 1, "babyshark") } throws
             Cs30ApiException("This token is not the TA for CS30 section 1 (Spring 2026)")
 
         assertEquals(1, mirror().call())
@@ -655,7 +649,7 @@ class CanvasCliTest {
 
     @Test
     fun `course2canvas dry run plans from the server's lab and creates nothing`() {
-        every { cs30.labPlan("CS30", 2026, "Spring", 1, 1) } returns plan
+        every { cs30.labPlan("CS30", 1) } returns plan
         every { canvas.findAssignmentGroup(7, "Labs") } returns CanvasAssignmentGroup(id = 3, name = "Labs")
         // Only the plain assignment exists so far; the bonus one is what a real run would create.
         every { canvas.listAssignments(7) } returns listOf(CanvasAssignment(id = 10, name = "lab01"))
@@ -671,55 +665,55 @@ class CanvasCliTest {
 
     @Test
     fun `a cs30 course fragment the server finds one fit for is the course that is read`() {
-        every { cs30.findCourses(CourseQuery("cs3")) } returns listOf(CourseRef("CS30", 2026, "Spring", 1))
-        every { cs30.labPlan("CS30", 2026, "Spring", 1, 1) } returns plan
-        every { cs30.bestSubmissions("CS30", 2026, "Spring", 1, 1, any()) } returns emptyList()
+        every { cs30.findCourses(CourseQuery("cs3")) } returns listOf(CourseRef("CS30", 1))
+        every { cs30.labPlan("CS30", 1) } returns plan
+        every { cs30.bestSubmissions("CS30", 1, any()) } returns emptyList()
 
-        val command = mirror().apply { code = "cs3"; year = null; semester = null; section = null }
+        val command = mirror().apply { code = "cs3" }
         assertEquals(0, command.call())
 
-        assertEquals("cs30 course: CS30 (Section 1, Semester Spring, Year 2026)", out.first())
-        verify(exactly = 1) { cs30.labPlan("CS30", 2026, "Spring", 1, 1) }
-        verify(exactly = 1) { cs30.bestSubmissions("CS30", 2026, "Spring", 1, 1, "babyshark") }
+        assertEquals("cs30 course: CS30 (Section 1)", out.first())
+        verify(exactly = 1) { cs30.labPlan("CS30", 1) }
+        verify(exactly = 1) { cs30.bestSubmissions("CS30", 1, "babyshark") }
     }
 
     @Test
     fun `a fragment that fits several courses lists them and how to narrow, before anything else is read`() {
         every { cs30.findCourses(CourseQuery("cs30")) } returns listOf(
-            CourseRef("CS30", 2026, "Spring", 1), CourseRef("CS30", 2026, "Spring", 2),
+            CourseRef("CS30-S26-S1", 1), CourseRef("CS30-S26-S2", 2),
         )
 
-        val command = mirror().apply { code = "cs30"; year = null; semester = null; section = null }
+        val command = mirror().apply { code = "cs30" }
         assertEquals(1, command.call())
 
         assertEquals(
             listOf(
                 "ERROR: multiple cs30 courses match code 'cs30':\n" +
-                    "  - CS30 (Section 1, Semester Spring, Year 2026)\n" +
-                    "  - CS30 (Section 2, Semester Spring, Year 2026)\n" +
-                    "Narrow it with --cs30-year, --cs30-semester or --cs30-section."
+                    "  - CS30-S26-S1 (Section 1)\n" +
+                    "  - CS30-S26-S2 (Section 2)\n" +
+                    "Give more of the code, or all of it."
             ),
             err,
         )
-        verify(exactly = 0) { cs30.labPlan(any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { cs30.labPlan(any(), any()) }
         verify(exactly = 0) { canvas.findCourse(any()) }
     }
 
     @Test
     fun `a fragment that fits nothing lists the active courses to pick from`() {
         every { cs30.findCourses(CourseQuery("cs101")) } returns emptyList()
-        every { cs30.findCourses(CourseQuery(active = true)) } returns listOf(CourseRef("CS46A", 2026, "Fall", 1))
+        every { cs30.findCourses(CourseQuery(active = true)) } returns listOf(CourseRef("CS46A-F26-S1", 1))
 
-        val command = mirror().apply { code = "cs101"; year = null; semester = null; section = null }
+        val command = mirror().apply { code = "cs101" }
         assertEquals(1, command.call())
 
         assertEquals(
             listOf(
                 "ERROR: no cs30 course matches code 'cs101'. Active courses:\n" +
-                    "  - CS46A (Section 1, Semester Fall, Year 2026)"
+                    "  - CS46A-F26-S1 (Section 1)"
             ),
             err,
         )
-        verify(exactly = 0) { cs30.labPlan(any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { cs30.labPlan(any(), any()) }
     }
 }

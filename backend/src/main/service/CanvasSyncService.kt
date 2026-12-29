@@ -31,8 +31,8 @@ open class CanvasSyncService(
 
     /** Throws IllegalArgumentException with a printable message when the course or lab is missing. */
     @Transactional(readOnly = true)
-    open fun labPlan(code: String, year: Int, semester: String, section: Int, labNumber: Int): CanvasLabPlan =
-        resolve(code, year, semester, section, labNumber).plan
+    open fun labPlan(code: String, labNumber: Int): CanvasLabPlan =
+        resolve(code, labNumber).plan
 
     /**
      * The courses [query] fits, among those the caller may see: every course for the admin
@@ -60,30 +60,27 @@ open class CanvasSyncService(
     @Transactional(readOnly = true)
     open fun bestSubmissions(
         code: String,
-        year: Int,
-        semester: String,
-        section: Int,
         labNumber: Int,
         problemName: String,
     ): List<StudentBestSubmission> {
-        val resolved = resolve(code, year, semester, section, labNumber)
+        val resolved = resolve(code, labNumber)
         require(resolved.plan.problems.any { it.name == problemName }) {
-            "Problem '$problemName' is not in lab $labNumber of $code section $section. Problems: " +
+            "Problem '$problemName' is not in lab $labNumber of $code. Problems: " +
                 resolved.plan.problems.joinToString(", ") { it.name }.ifEmpty { "(none)" }
         }
         return resolved.plan.studentEmails.mapNotNull { email ->
-            bestSubmission(resolved.studentGitRepo, section, labNumber, problemName, email)
+            bestSubmission(resolved.studentGitRepo, resolved.plan.section, labNumber, problemName, email)
                 ?.let { StudentBestSubmission(email, it) }
         }
     }
 
     /** Runs inside the caller's read-only transaction, which is what lets the lazy collections load. */
-    private fun resolve(code: String, year: Int, semester: String, section: Int, labNumber: Int): ResolvedLab {
-        val course = courseRepository.findByCodeAndYearAndSemesterAndSection(code, year, semester, section)
-            ?: throw IllegalArgumentException("Course not found: $code (Section $section, Semester $semester, Year $year)")
+    private fun resolve(code: String, labNumber: Int): ResolvedLab {
+        val course = courseRepository.findByCode(code)
+            ?: throw IllegalArgumentException("Course not found: $code")
         val lab = course.labs.find { it.labNumber == labNumber }
             ?: throw IllegalArgumentException(
-                "Lab $labNumber not found in $code section $section. Labs: " +
+                "Lab $labNumber not found in $code. Labs: " +
                     course.labs.map { it.labNumber }.sorted().joinToString(", ").ifEmpty { "(none)" }
             )
 
@@ -97,7 +94,7 @@ open class CanvasSyncService(
         return ResolvedLab(
             plan = CanvasLabPlan(
                 courseCode = course.code,
-                section = section,
+                section = course.section,
                 labNumber = labNumber,
                 startDateTime = lab.startDateTime,
                 endDateTime = lab.endDateTime,
@@ -171,16 +168,11 @@ open class CanvasSyncService(
 
 /**
  * The courses [query] fits. The code is matched as a case-insensitive substring, with an exact code
- * winning outright so "CS30" still resolves when "CS30A" exists. Year and section, when given, must
- * match exactly; the semester, when given, as a substring. A filter left null is not applied.
+ * winning outright so "CS30-F26-S1" still resolves when "CS30-F26-S10" exists. A filter left null
+ * is not applied.
  */
 internal fun matchCourses(courses: List<Course>, query: CourseQuery): List<Course> {
-    val narrowed = courses.filter { course ->
-        (query.code == null || course.code.contains(query.code, ignoreCase = true)) &&
-            (query.year == null || course.year == query.year) &&
-            (query.semester == null || course.semester.contains(query.semester, ignoreCase = true)) &&
-            (query.section == null || course.section == query.section)
-    }
-    if (query.code == null) return narrowed
-    return narrowed.filter { it.code.equals(query.code, ignoreCase = true) }.ifEmpty { narrowed }
+    val fragment = query.code ?: return courses
+    val narrowed = courses.filter { it.code.contains(fragment, ignoreCase = true) }
+    return narrowed.filter { it.code.equals(fragment, ignoreCase = true) }.ifEmpty { narrowed }
 }

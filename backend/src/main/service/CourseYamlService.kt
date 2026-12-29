@@ -44,7 +44,24 @@ open class CourseYamlService(
         .registerModule(JavaTimeModule())
 
     /**
-     * Every section of a course, in render order, with everything the renderer needs initialized.
+     * Reads a course.yml. A file in the format used before courses were identified by a per-section
+     * code (top-level code/year/semester) is refused with what to change, rather than with
+     * Jackson's "unrecognized field".
+     */
+    fun parse(file: java.io.File): CourseInput {
+        val tree = mapper.readTree(file)
+        val legacy = LEGACY_KEYS.filter { tree?.has(it) == true }
+        require(legacy.isEmpty()) {
+            "this course file uses the old format (${legacy.joinToString(", ")} at the top). Remove " +
+                "${legacy.joinToString(", ")}, and give each section a unique code instead, e.g.\n" +
+                "sections:\n  - code: CS30-F26-S1\n    number: 1"
+        }
+        return mapper.treeToValue(tree, CourseInput::class.java)
+    }
+
+    /**
+     * Every course whose students' work is stored in [studentGitRepo] - the courses its course.yml
+     * lists - in render order, with everything the renderer needs initialized.
      *
      * The only transactional entry point here on purpose: a convenience wrapper that called this
      * from inside the class would bypass the proxy and get no transaction at all.
@@ -55,9 +72,9 @@ open class CourseYamlService(
      * before this returns, so the entities are safe to read once detached.
      */
     @Transactional(Transactional.TxType.REQUIRES_NEW)
-    open fun findSections(code: String, year: Int, semester: String): List<Course> {
-        val sections = courseRepository.findByCodeAndYearAndSemester(code, year, semester)
-            .sortedBy { it.section }
+    open fun findCoursesInRepo(studentGitRepo: String): List<Course> {
+        val sections = courseRepository.findByStudentGitRepo(studentGitRepo)
+            .sortedWith(compareBy({ it.section }, { it.code }))
         // students and taEmails are lazy @ElementCollections - touch them before the transaction
         // closes, since the sync renders after commit, with open-in-view off.
         sections.forEach { it.students.size; it.taEmails.size }
@@ -76,7 +93,7 @@ open class CourseYamlService(
      */
     fun toInput(sections: List<Course>): CourseInput {
         require(sections.isNotEmpty()) { "cannot render course.yml for zero sections" }
-        val ordered = sections.sortedBy { it.section }
+        val ordered = sections.sortedWith(compareBy({ it.section }, { it.code }))
         val first = ordered.first()
 
         // The course-level fields are per-section columns in the database but single values in the
@@ -87,16 +104,13 @@ open class CourseYamlService(
                 it.problemGitRepo != first.problemGitRepo
         }.forEach {
             log.warn(
-                "course.yml: section {} of {} {} {} disagrees with section {} on course-level " +
-                    "settings (dates/repos/language); the file keeps section {}'s values",
-                it.section, first.code, first.semester, first.year, first.section, first.section
+                "course.yml: {} disagrees with {} on shared settings (dates/repos/language); " +
+                    "the file keeps {}'s values",
+                it.code, first.code, first.code
             )
         }
 
         return CourseInput(
-            code = first.code,
-            year = first.year,
-            semester = first.semester,
             startDate = appTimeZoneService.toAppZone(first.startDate).toLocalDate(),
             endDate = appTimeZoneService.toAppZone(first.endDate).toLocalDate(),
             studentGitRepo = first.studentGitRepo,
@@ -104,6 +118,7 @@ open class CourseYamlService(
             language = first.language,
             sections = ordered.map { course ->
                 SectionInput(
+                    code = course.code,
                     number = course.section,
                     tas = course.taEmails.sorted(),
                     students = course.students.sorted(),
@@ -122,5 +137,9 @@ open class CourseYamlService(
                 )
             }
         )
+    }
+
+    private companion object {
+        val LEGACY_KEYS = listOf("code", "year", "semester")
     }
 }

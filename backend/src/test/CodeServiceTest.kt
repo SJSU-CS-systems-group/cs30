@@ -50,8 +50,6 @@ class CodeServiceTest {
             id = "course-ta",
             code = "CS-103",
             section = 1,
-            year = 2024,
-            semester = "Fall",
             language = "Java",
             studentGitRepo = "/path/to/students",
             problemGitRepo = "/path/to/problems",
@@ -72,8 +70,6 @@ class CodeServiceTest {
             id = "course-1",
             code = "CS-101",
             section = 1,
-            year = 2024,
-            semester = "Fall",
             language = "Java",
             studentGitRepo = "/path/to/students",
             problemGitRepo = "/path/to/problems"

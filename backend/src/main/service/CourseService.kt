@@ -22,19 +22,19 @@ class CourseService(
 ) {
     private val log = LoggerFactory.getLogger(CourseService::class.java)
 
-    /** Appended to "course not found" messages so a typo'd code/year/semester/section still gets the caller pointed at valid options. */
+    /** Appended to "course not found" messages so a typo'd code still gets the caller pointed at valid options. */
     fun currentOrFutureCoursesSuffix(): String {
         val upcoming = courseRepository.activeCourses()
         if (upcoming.isEmpty()) return ""
         return "\nCurrent/future courses:\n" + upcoming.joinToString("\n") { "  - ${it.describe()}" }
     }
 
+    private fun courseNotFound(code: String): String = "Course not found: $code${currentOrFutureCoursesSuffix()}"
+
     @Transactional
     open fun createCourseWithStudents(
-        courseName: String,
-        courseSection: Int,
-        year: Int,
-        semester: String,
+        code: String,
+        section: Int,
         startDate: LocalDateTime,
         endDate: LocalDateTime,
         studentGitRepo: String,
@@ -45,10 +45,8 @@ class CourseService(
         labs: List<ScheduledLab>
     ) {
         val course = Course(
-            code = courseName,
-            section = courseSection,
-            year = year,
-            semester = semester,
+            code = code,
+            section = section,
             startDate = startDate,
             endDate = endDate,
             language = language,
@@ -181,94 +179,61 @@ class CourseService(
     }
 
     @Transactional
-    open fun addStudentToCourse(code: String, year: Int, semester: String, section: Int, email: String): String {
-        val course = courseRepository.findByCodeAndYearAndSemesterAndSection(code, year, semester, section)
-            ?: return "Course not found: $code (Section $section, Semester $semester, Year $year)${currentOrFutureCoursesSuffix()}"
+    open fun addStudentToCourse(code: String, email: String): String {
+        val course = courseRepository.findByCode(code) ?: return courseNotFound(code)
         if (course.students.contains(email)) {
-            return "Student $email is already enrolled in $code (Section $section, Semester $semester, Year $year)"
+            return "Student $email is already enrolled in $code"
         }
         course.students.add(email)
         courseRepository.save(course)
         courseYamlSync.requestSync(course)
-        return "Added student $email to course $code (Section $section, Semester $semester, Year $year)"
+        return "Added student $email to course $code"
     }
 
     @Transactional
-    open fun removeStudentFromCourse(code: String, year: Int, semester: String, section: Int, email: String): String {
-        val course = courseRepository.findByCodeAndYearAndSemesterAndSection(code, year, semester, section)
-            ?: return "Course not found: $code (Section $section, Semester $semester, Year $year)${currentOrFutureCoursesSuffix()}"
+    open fun removeStudentFromCourse(code: String, email: String): String {
+        val course = courseRepository.findByCode(code) ?: return courseNotFound(code)
         if (!course.students.contains(email)) {
-            return "Student $email is not enrolled in $code (Section $section, Semester $semester, Year $year)"
+            return "Student $email is not enrolled in $code"
         }
         course.students.remove(email)
         courseRepository.save(course)
         courseYamlSync.requestSync(course)
-        return "Removed student $email from course $code (Section $section, Semester $semester, Year $year)"
+        return "Removed student $email from course $code"
     }
 
     @Transactional
-    open fun removeCourse(code: String, year: Int, semester: String, section: String): List<String> {
-        val results = mutableListOf<String>()
-        val courses: List<Course> = if (section.equals("all", ignoreCase = true)) {
-            courseRepository.findByCodeAndYearAndSemester(code, year, semester)
-        } else {
-            val course = courseRepository.findByCodeAndYearAndSemesterAndSection(code, year, semester, section.toInt())
-            if (course == null) {
-                return listOf("Course not found: $code (Section $section, Semester $semester, Year $year)${currentOrFutureCoursesSuffix()}")
-            }
-            listOf(course)
+    open fun removeCourse(code: String): String {
+        val course = courseRepository.findByCode(code) ?: return courseNotFound(code)
+        if (course.endDate.isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
+            return "Cannot delete course $code because it has not ended yet"
         }
-
-        for (course in courses) {
-            if (course.endDate.isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
-                results.add("Cannot delete course ${course.code} (Section ${course.section}, Semester $semester, Year $year) because it has not ended yet")
-            } else {
-                // The path has to be read before the delete: afterwards there is no row to read it from.
-                val target = CourseYamlTarget(course)
-                loginSessionRepository.deleteByCourseId(course.id)
-                courseRepository.delete(course)
-                courseYamlSync.requestSync(target)
-                log.info("Cleared login sessions for course {}", course.id)
-                results.add("Deleted course ${course.code} (Section ${course.section}, Semester $semester, Year $year)")
-            }
-        }
-        return results
+        // The path has to be read before the delete: afterwards there is no row to read it from.
+        val target = CourseYamlTarget(course)
+        loginSessionRepository.deleteByCourseId(course.id)
+        courseRepository.delete(course)
+        courseYamlSync.requestSync(target)
+        log.info("Cleared login sessions for course {}", course.id)
+        return "Deleted course $code"
     }
 
     @Transactional
-    open fun findCourse(code: String, year: Int, semester: String, section: String): List<String> {
+    open fun findCourse(code: String): List<String> {
+        val course = courseRepository.findByCode(code) ?: return listOf("ERROR: ${courseNotFound(code)}")
         val results = mutableListOf<String>()
-        val courses: List<Course> = if (section.equals("all", ignoreCase = true)) {
-            val temp = courseRepository.findByCodeAndYearAndSemester(code, year, semester)
-            if (temp.isEmpty()) {
-                return listOf("ERROR: No courses found for code: $code, year: $year, semester: $semester${currentOrFutureCoursesSuffix()}")
-            }
-            temp
-        } else {
-            val course = courseRepository.findByCodeAndYearAndSemesterAndSection(code, year, semester, section.toInt())
-            if (course == null) {
-                return listOf("ERROR: Course not found: $code (Section $section, Semester $semester, Year $year)${currentOrFutureCoursesSuffix()}")
-            }
-            listOf(course)
+        results.add("Course: ${course.code} (Section ${course.section})")
+        results.add("  Start Date: ${course.startDate.toLocalDate()}")
+        results.add("  End Date: ${course.endDate.toLocalDate()}")
+        results.add("  Problem Git Repository: ${course.problemGitRepo}")
+        results.add("  Student Git Repository: ${course.studentGitRepo}")
+        results.add("  TAs: ${course.taEmails.sorted().joinToString(", ").ifEmpty { "(none)" }}")
+        results.add("  Labs: ${course.labs.size}")
+        for (lab in course.labs) {
+            results.add("    - Lab ${lab.labNumber}: ${lab.startDateTime} to ${lab.endDateTime}")
         }
-
-        for (course in courses) {
-            results.add("Course: ${course.code} (Section ${course.section})")
-            results.add("  Year: ${course.year}")
-            results.add("  Semester: ${course.semester}")
-            results.add("  Start Date: ${course.startDate.toLocalDate()}")
-            results.add("  End Date: ${course.endDate.toLocalDate()}")
-            results.add("  Problem Git Repository: ${course.problemGitRepo}")
-            results.add("  Student Git Repository: ${course.studentGitRepo}")
-            results.add("  TAs: ${course.taEmails.sorted().joinToString(", ").ifEmpty { "(none)" }}")
-            results.add("  Labs: ${course.labs.size}")
-            for (lab in course.labs) {
-                results.add("    - Lab ${lab.labNumber}: ${lab.startDateTime} to ${lab.endDateTime}")
-            }
-            results.add("  Students enrolled: ${course.students.size}")
-            for (email in course.students) {
-                results.add("    - $email")
-            }
+        results.add("  Students enrolled: ${course.students.size}")
+        for (email in course.students) {
+            results.add("    - $email")
         }
         return results
     }
@@ -291,9 +256,14 @@ class CourseService(
     /**
      * Applies a whole course.yml - every section, create or update - in one transaction, so the
      * course.yml sync writes and commits once per import instead of once per section.
+     *
+     * Checked before anything is written, so a bad file changes nothing: see [courseFileErrors].
      */
     @Transactional
     open fun applyCourseFile(input: CourseInput): List<String> {
+        val errors = courseFileErrors(input)
+        if (errors.isNotEmpty()) return errors.map { "ERROR: $it" }
+
         val results = mutableListOf<String>()
         val startDate = appTimeZoneService.toUtc(input.startDate.atStartOfDay())
         val endDate = appTimeZoneService.toUtc(input.endDate.atStartOfDay())
@@ -318,27 +288,30 @@ class CourseService(
                 lab
             }
 
-            val existing = courseRepository.findByCodeAndYearAndSemesterAndSection(
-                input.code, input.year, input.semester, sectionInput.number
-            )
+            val existing = courseRepository.findByCode(sectionInput.code)
             if (existing != null) {
+                // Moving a course to another repo leaves it listed in the old repo's file until
+                // that file is rewritten too.
+                if (existing.studentGitRepo != input.studentGitRepo) {
+                    courseYamlSync.requestSync(CourseYamlTarget(existing))
+                }
                 val removals = updateCourseWithStudents(
                     existing.id, startDate, endDate, input.studentGitRepo, input.problemGitRepo,
                     input.language, sectionInput.taEmails(), sectionInput.students, labs
                 )
                 results.add(
-                    "Updated course: ${input.code} (Section ${sectionInput.number}) with " +
+                    "Updated course: ${sectionInput.code} (Section ${sectionInput.number}) with " +
                         "${sectionInput.students.size} students and ${labs.size} labs"
                 )
                 removals.forEach { results.add("  $it") }
             } else {
                 createCourseWithStudents(
-                    input.code, sectionInput.number, input.year, input.semester, startDate, endDate,
+                    sectionInput.code, sectionInput.number, startDate, endDate,
                     input.studentGitRepo, input.problemGitRepo, input.language, sectionInput.taEmails(),
                     sectionInput.students, labs
                 )
                 results.add(
-                    "Added course: ${input.code} (Section ${sectionInput.number}) with " +
+                    "Added course: ${sectionInput.code} (Section ${sectionInput.number}) with " +
                         "${sectionInput.students.size} students and ${labs.size} labs"
                 )
             }
@@ -346,73 +319,83 @@ class CourseService(
         return results
     }
 
-    /** Moves a course's end date. One transaction for "all" so the course.yml is written once. */
-    @Transactional
-    open fun changeEndDate(
-        code: String,
-        year: Int,
-        semester: String,
-        section: String,
-        newEndDate: LocalDateTime
-    ): List<String> {
-        val courses: List<Course> = if (section.equals("all", ignoreCase = true)) {
-            courseRepository.findByCodeAndYearAndSemester(code, year, semester)
-        } else {
-            listOfNotNull(courseRepository.findByCodeAndYearAndSemesterAndSection(code, year, semester, section.toInt()))
-        }
-        if (courses.isEmpty()) {
-            return listOf("ERROR: Course not found: $code (Section $section)${currentOrFutureCoursesSuffix()}")
+    /**
+     * Why [input] cannot be applied, or nothing when it can. Codes identify courses across the
+     * server; section numbers name student folders, so they must be unique within a student repo -
+     * among the file's sections and the other courses already stored in that repo.
+     */
+    private fun courseFileErrors(input: CourseInput): List<String> {
+        val errors = mutableListOf<String>()
+        val codes = input.sections.map { it.code.trim() }
+        if (codes.any { it.isEmpty() }) errors.add("every section needs a code")
+        codes.filter { it.isNotEmpty() }.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+            .forEach { errors.add("code $it is listed more than once") }
+        input.sections.groupingBy { it.number }.eachCount().filterValues { it > 1 }.keys
+            .forEach { errors.add("section number $it is listed more than once") }
+
+        for (section in input.sections.filter { it.code.isNotBlank() }) {
+            val existing = courseRepository.findByCode(section.code) ?: continue
+            if (existing.section != section.number) {
+                errors.add(
+                    "${section.code} is section ${existing.section}; its number cannot change, " +
+                        "because it names the folder its students' work is stored in"
+                )
+            }
         }
 
-        return courses.map { course ->
-            course.endDate = newEndDate
-            courseRepository.save(course)
-            courseYamlSync.requestSync(course)
-            "Updated end date for ${course.code} (Section ${course.section}) to " +
-                appTimeZoneService.toAppZone(newEndDate).toLocalDate()
+        val fileCodes = codes.toSet()
+        val numbersInRepo = courseRepository.findByStudentGitRepo(input.studentGitRepo)
+            .filter { it.code !in fileCodes }
+            .associateBy { it.section }
+        for (section in input.sections) {
+            numbersInRepo[section.number]?.let {
+                errors.add(
+                    "section number ${section.number} of ${section.code} is already used by ${it.code} " +
+                        "in ${input.studentGitRepo}"
+                )
+            }
         }
+        return errors
+    }
+
+    @Transactional
+    open fun changeEndDate(code: String, newEndDate: LocalDateTime): String {
+        val course = courseRepository.findByCode(code) ?: return "ERROR: ${courseNotFound(code)}"
+        course.endDate = newEndDate
+        courseRepository.save(course)
+        courseYamlSync.requestSync(course)
+        return "Updated end date for $code to " + appTimeZoneService.toAppZone(newEndDate).toLocalDate()
     }
 
     /** Adds one TA, leaving any already assigned in place. A section may have several. */
     @Transactional
-    open fun addTA(code: String, year: Int, semester: String, section: Int, email: String): String {
-        val course = courseRepository.findByCodeAndYearAndSemesterAndSection(code, year, semester, section)
-            ?: return "Course not found: $code (Section $section, Semester $semester, Year $year)${currentOrFutureCoursesSuffix()}"
-        val where = "$code (Section $section, Semester $semester, Year $year)"
+    open fun addTA(code: String, email: String): String {
+        val course = courseRepository.findByCode(code) ?: return courseNotFound(code)
         // Matched case-insensitively so the same person is not added twice under different casing.
         if (course.taEmails.any { it.equals(email, ignoreCase = true) }) {
-            return "TA $email is already assigned to $where"
+            return "TA $email is already assigned to $code"
         }
         course.taEmails.add(email)
         courseRepository.save(course)
         courseYamlSync.requestSync(course)
-        return "Added TA $email to course $where"
+        return "Added TA $email to course $code"
     }
 
     @Transactional
-    open fun removeTA(code: String, year: Int, semester: String, section: Int, email: String): String {
-        val course = courseRepository.findByCodeAndYearAndSemesterAndSection(code, year, semester, section)
-            ?: return "Course not found: $code (Section $section, Semester $semester, Year $year)${currentOrFutureCoursesSuffix()}"
-        val where = "$code (Section $section, Semester $semester, Year $year)"
+    open fun removeTA(code: String, email: String): String {
+        val course = courseRepository.findByCode(code) ?: return courseNotFound(code)
         val existing = course.taEmails.firstOrNull { it.equals(email, ignoreCase = true) }
-            ?: return "TA $email is not assigned to $where"
+            ?: return "TA $email is not assigned to $code"
         course.taEmails.remove(existing)
         courseRepository.save(course)
         courseYamlSync.requestSync(course)
-        return "Removed TA $existing from course $where"
+        return "Removed TA $existing from course $code"
     }
 
     @Transactional
-    open fun addLab(
-        code: String,
-        year: Int,
-        semester: String,
-        section: Int,
-        lab: ScheduledLab
-    ): String {
-        val course = courseRepository.findByCodeAndYearAndSemesterAndSection(code, year, semester, section)
-            ?: return "ERROR: Course not found: $code (Section $section, Semester $semester, Year $year)${currentOrFutureCoursesSuffix()}"
-
+    open fun addLab(code: String, lab: ScheduledLab): String {
+        val course = courseRepository.findByCode(code)
+            ?: return "ERROR: ${courseNotFound(code)}"
         // Check if lab with this number already exists
         val existingLab = course.labs.find { it.labNumber == lab.labNumber }
         if (existingLab != null) {
@@ -443,13 +426,13 @@ class CourseService(
 
             courseRepository.save(course)
             courseYamlSync.requestSync(course)
-            return "Updated Lab ${lab.labNumber} in $code (Section $section) with ${lab.problems.size} problem(s)"
+            return "Updated Lab ${lab.labNumber} in $code with ${lab.problems.size} problem(s)"
         } else {
             // Add new lab
             course.addLab(lab)
             courseRepository.save(course)
             courseYamlSync.requestSync(course)
-            return "Added Lab ${lab.labNumber} to $code (Section $section) with ${lab.problems.size} problem(s)"
+            return "Added Lab ${lab.labNumber} to $code with ${lab.problems.size} problem(s)"
         }
     }
 }

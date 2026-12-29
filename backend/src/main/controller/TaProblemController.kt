@@ -24,23 +24,19 @@ class TaProblemController(
     fun uploadProblem(
         @RequestPart("file") file: MultipartFile,
         @RequestParam("courseCode") courseCode: String,
-        @RequestParam("year") year: Int,
-        @RequestParam("semester") semester: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
     ): ResponseEntity<Map<String, Any>> {
         val resolved = cliTokenService.resolveAuthorization(authHeader)
             ?: return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .body(mapOf("error" to "Valid CLI token required"))
 
-        val courses = courseRepository.findByCodeAndYearAndSemester(courseCode, year, semester)
-        if (courses.isEmpty()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                .body(mapOf("error" to "Course not found: $courseCode $semester $year"))
-        }
-
-        val course = courses.firstOrNull { it.problemGitRepo.isNotBlank() }
-            ?: return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+        val course = courseRepository.findByCode(courseCode)
+            ?: return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(mapOf("error" to "Course not found: $courseCode"))
+        if (course.problemGitRepo.isBlank()) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(mapOf("error" to "Course has no problem git repo configured"))
+        }
 
         if (file.isEmpty) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
@@ -53,8 +49,8 @@ class TaProblemController(
                 ?: return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(mapOf("error" to "ZIP must contain exactly one top-level problem directory"))
 
-            log.info("[problem-upload] {} uploading problem '{}' for course {} {} {}",
-                resolved.email, problemName, courseCode, semester, year)
+            log.info("[problem-upload] {} uploading problem '{}' for course {}",
+                resolved.email, problemName, courseCode)
             gitService.addProblemToRepo(course.problemGitRepo, File(tempDir, problemName).absolutePath)
             log.info("[problem-upload] Problem '{}' added successfully", problemName)
 
@@ -71,8 +67,8 @@ class TaProblemController(
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(mapOf("error" to "Invalid or corrupt ZIP file: ${e.message}"))
         } catch (e: Exception) {
-            log.error("[problem-upload] Failed to add problem for course {} {} {}",
-                courseCode, semester, year, e)
+            log.error("[problem-upload] Failed to add problem for course {}",
+                courseCode, e)
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(mapOf("error" to (e.message ?: "Failed to add problem")))
         } finally {
@@ -84,23 +80,19 @@ class TaProblemController(
     fun uploadBatch(
         @RequestPart("file") file: MultipartFile,
         @RequestParam("courseCode") courseCode: String,
-        @RequestParam("year") year: Int,
-        @RequestParam("semester") semester: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
     ): ResponseEntity<Map<String, Any>> {
         val resolved = cliTokenService.resolveAuthorization(authHeader)
             ?: return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .body(mapOf("error" to "Valid CLI token required"))
 
-        val courses = courseRepository.findByCodeAndYearAndSemester(courseCode, year, semester)
-        if (courses.isEmpty()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                .body(mapOf("error" to "Course not found: $courseCode $semester $year"))
-        }
-
-        val course = courses.firstOrNull { it.problemGitRepo.isNotBlank() }
-            ?: return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+        val course = courseRepository.findByCode(courseCode)
+            ?: return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(mapOf("error" to "Course not found: $courseCode"))
+        if (course.problemGitRepo.isBlank()) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(mapOf("error" to "Course has no problem git repo configured"))
+        }
 
         if (file.isEmpty) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
@@ -115,8 +107,8 @@ class TaProblemController(
                     .body(mapOf("error" to "ZIP must contain at least one top-level problem directory"))
             }
 
-            log.info("[problems-upload] {} uploading {} problem(s) for course {} {} {}",
-                resolved.email, problemNames.size, courseCode, semester, year)
+            log.info("[problems-upload] {} uploading {} problem(s) for course {}",
+                resolved.email, problemNames.size, courseCode)
             gitService.addProblemsToRepo(course.problemGitRepo, tempDir.absolutePath)
             log.info("[problems-upload] {} problem(s) added successfully: {}", problemNames.size, problemNames)
 
@@ -134,8 +126,8 @@ class TaProblemController(
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(mapOf("error" to "Invalid or corrupt ZIP file: ${e.message}"))
         } catch (e: Exception) {
-            log.error("[problems-upload] Failed to add problems for course {} {} {}",
-                courseCode, semester, year, e)
+            log.error("[problems-upload] Failed to add problems for course {}",
+                courseCode, e)
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(mapOf("error" to (e.message ?: "Failed to add problems")))
         } finally {

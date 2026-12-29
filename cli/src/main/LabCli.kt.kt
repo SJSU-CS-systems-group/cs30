@@ -49,15 +49,10 @@ class AddLab(
         }
 
         // Find the course to get the default language
-        val course = courseRepository.findByCodeAndYearAndSemesterAndSection(
-            labFileInput.code,
-            labFileInput.year,
-            labFileInput.semester,
-            labFileInput.section
-        )
+        val course = courseRepository.findByCode(labFileInput.code)
         if (course == null) {
             cli.err(
-                "ERROR: Course not found: ${labFileInput.code} (Section ${labFileInput.section}, Semester ${labFileInput.semester}, Year ${labFileInput.year})" +
+                "ERROR: Course not found: ${labFileInput.code}" +
                         courseService.currentOrFutureCoursesSuffix()
             )
             return 1
@@ -83,9 +78,6 @@ class AddLab(
 
         val result = courseService.addLab(
             labFileInput.code,
-            labFileInput.year,
-            labFileInput.semester,
-            labFileInput.section,
             lab
         )
 
@@ -112,29 +104,20 @@ class CancelLab(
     private val courseService: CourseService,
 ) : BaseCommand(), Callable<Int> {
 
-    @Option(names = ["--course-code"], description = ["Course code (e.g., CS30)"], required = true)
+    @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var courseCode: String = ""
-
-    @Option(names = ["--year"], description = ["Course year"], required = true)
-    var year: Int = 0
-
-    @Option(names = ["--semester"], description = ["Course semester (e.g., Fall, Spring)"], required = true)
-    var semester: String = ""
-
-    @Option(names = ["--section"], description = ["Section number"], required = true)
-    var section: Int = 0
 
     @Option(names = ["--lab"], description = ["Lab number to cancel"], required = true)
     var labNumber: Int = 0
 
     override fun call(): Int {
-        val course = courseRepository.findByCodeAndYearAndSemesterAndSection(courseCode, year, semester, section)
+        val course = courseRepository.findByCode(courseCode)
         if (course == null) {
-            cli.err("ERROR: Course not found: $courseCode $year $semester Section $section${courseService.currentOrFutureCoursesSuffix()}")
+            cli.err("ERROR: Course not found: $courseCode${courseService.currentOrFutureCoursesSuffix()}")
             return 1
         }
 
-        cli.out("Cancelling Lab $labNumber in $courseCode Section $section")
+        cli.out("Cancelling Lab $labNumber in $courseCode")
         cli.out("")
 
         return try {

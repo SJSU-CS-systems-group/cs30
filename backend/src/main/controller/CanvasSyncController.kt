@@ -51,9 +51,6 @@ class CanvasSyncController(
     @GetMapping("/courses")
     fun courses(
         @RequestParam(required = false) code: String?,
-        @RequestParam(required = false) year: Int?,
-        @RequestParam(required = false) semester: String?,
-        @RequestParam(required = false) section: Int?,
         @RequestParam(defaultValue = "false") active: Boolean,
         @RequestHeader("Authorization", required = false) authHeader: String?,
     ): ResponseEntity<Any> {
@@ -62,7 +59,7 @@ class CanvasSyncController(
             is Access.Allowed -> caller.token
         }
         val taEmail = token.email.takeIf { token.role == CliTokenRole.TA }
-        val query = CourseQuery(code, year, semester, section, active)
+        val query = CourseQuery(code, active)
         return try {
             val courses = canvasSyncService.findCourses(query, taEmail)
             log.info("[canvas-sync] {} ({}) listed {} course(s) for {}", token.email, token.role, courses.size, query)
@@ -76,27 +73,21 @@ class CanvasSyncController(
     @GetMapping("/lab")
     fun lab(
         @RequestParam code: String,
-        @RequestParam year: Int,
-        @RequestParam semester: String,
-        @RequestParam section: Int,
         @RequestParam lab: Int,
         @RequestHeader("Authorization", required = false) authHeader: String?,
     ): ResponseEntity<Any> {
-        val token = when (val access = access(authHeader, code, year, semester, section)) {
+        val token = when (val access = access(authHeader, code)) {
             is Access.Denied -> return access.response
             is Access.Allowed -> access.token
         }
         return try {
-            val plan = canvasSyncService.labPlan(code, year, semester, section, lab)
-            log.info(
-                "[canvas-sync] {} ({}) read lab {} of {} section {} ({} {})",
-                token.email, token.role, lab, code, section, semester, year,
-            )
+            val plan = canvasSyncService.labPlan(code, lab)
+            log.info("[canvas-sync] {} ({}) read lab {} of {}", token.email, token.role, lab, code)
             ResponseEntity.ok(plan)
         } catch (e: IllegalArgumentException) {
             error(HttpStatus.NOT_FOUND, e.message ?: "Not found")
         } catch (e: Exception) {
-            log.error("[canvas-sync] failed to read lab {} of {} section {}", lab, code, section, e)
+            log.error("[canvas-sync] failed to read lab {} of {}", lab, code, e)
             error(HttpStatus.INTERNAL_SERVER_ERROR, e.message ?: "Failed to read the lab")
         }
     }
@@ -104,31 +95,25 @@ class CanvasSyncController(
     @GetMapping("/lab/submissions")
     fun submissions(
         @RequestParam code: String,
-        @RequestParam year: Int,
-        @RequestParam semester: String,
-        @RequestParam section: Int,
         @RequestParam lab: Int,
         @RequestParam problem: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
     ): ResponseEntity<Any> {
-        val token = when (val access = access(authHeader, code, year, semester, section)) {
+        val token = when (val access = access(authHeader, code)) {
             is Access.Denied -> return access.response
             is Access.Allowed -> access.token
         }
         return try {
-            val submissions = canvasSyncService.bestSubmissions(code, year, semester, section, lab, problem)
+            val submissions = canvasSyncService.bestSubmissions(code, lab, problem)
             log.info(
-                "[canvas-sync] {} ({}) read {} submission(s) for '{}' in lab {} of {} section {} ({} {})",
-                token.email, token.role, submissions.size, problem, lab, code, section, semester, year,
+                "[canvas-sync] {} ({}) read {} submission(s) for '{}' in lab {} of {}",
+                token.email, token.role, submissions.size, problem, lab, code,
             )
             ResponseEntity.ok(submissions)
         } catch (e: IllegalArgumentException) {
             error(HttpStatus.NOT_FOUND, e.message ?: "Not found")
         } catch (e: Exception) {
-            log.error(
-                "[canvas-sync] failed to read submissions for '{}' in lab {} of {} section {}",
-                problem, lab, code, section, e,
-            )
+            log.error("[canvas-sync] failed to read submissions for '{}' in lab {} of {}", problem, lab, code, e)
             error(HttpStatus.INTERNAL_SERVER_ERROR, e.message ?: "Failed to read the submissions")
         }
     }
@@ -260,23 +245,16 @@ class CanvasSyncController(
      * the same to them as one they are not assigned to: 403 either way, so the endpoint reveals
      * nothing about other courses.
      */
-    private fun access(authHeader: String?, code: String, year: Int, semester: String, section: Int): Access {
+    private fun access(authHeader: String?, code: String): Access {
         val token = when (val caller = caller(authHeader)) {
             is Access.Denied -> return caller
             is Access.Allowed -> caller.token
         }
         if (token.role == CliTokenRole.ADMIN) return Access.Allowed(token)
-        val assigned = courseRepository.findByTaEmail(token.email).any {
-            it.code == code && it.year == year && it.semester == semester && it.section == section
-        }
+        val assigned = courseRepository.findByTaEmail(token.email).any { it.code == code }
         if (assigned) return Access.Allowed(token)
-        log.warn(
-            "[canvas-sync] TA {} denied: not the TA for {} section {} ({} {})",
-            token.email, code, section, semester, year,
-        )
-        return Access.Denied(
-            error(HttpStatus.FORBIDDEN, "This token is not the TA for $code section $section ($semester $year)")
-        )
+        log.warn("[canvas-sync] TA {} denied: not the TA for {}", token.email, code)
+        return Access.Denied(error(HttpStatus.FORBIDDEN, "This token is not the TA for $code"))
     }
 
     private fun error(status: HttpStatus, message: String): ResponseEntity<Any> =
