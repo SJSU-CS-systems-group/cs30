@@ -25,6 +25,7 @@ class LogoutActivityLogHook(
         activityLogService.recordEvent(
             studentEmail = event.session.studentEmail,
             token = event.session.token,
+            ipAddress = event.ipAddress,
             problem = "",
             violation = violation,
             platform = event.session.platform,

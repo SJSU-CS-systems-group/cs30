@@ -77,10 +77,15 @@ class ApiTokenStore(
     /** Platform ("web"/"desktop") recorded when this token was issued — for the activity-log CSV column. */
     fun platformFor(token: String): String? = activeSession(token)?.platform
 
-    /** Explicit logout — the student or client deliberately ended the session. Looked up by token (the primary key), not email — the caller always already has the token. */
-    fun revokeByToken(token: String) {
+    /**
+     * Explicit logout — the student or client deliberately ended the session. Looked up by token (the primary key), not email — the caller always already has the token.
+     *
+     * @param ipAddress Where the student logged out from. Leave null when someone else ends the
+     *   session (a TA kick), so their address is not recorded as the student's.
+     */
+    fun revokeByToken(token: String, ipAddress: String? = null) {
         loginSessionRepository.findById(token).orElse(null)
-            ?.let { endSession(it, "explicit logout") }
+            ?.let { endSession(it, "explicit logout", ipAddress = ipAddress) }
     }
 
     /**
@@ -143,12 +148,18 @@ class ApiTokenStore(
      * claim so a later, non-concurrent retry can still succeed.
      *
      * @param logoutTime Optional timestamp to use as the logout time. If null, uses current time.
+     * @param ipAddress Where the logout came from. If null, the session's login IP is used.
      */
-    private fun endSession(session: LoginSession, reason: String, logoutTime: LocalDateTime? = null) {
+    private fun endSession(
+        session: LoginSession,
+        reason: String,
+        logoutTime: LocalDateTime? = null,
+        ipAddress: String? = null,
+    ) {
         if (session.loggedOutAt != null) return
         if (!endingSessions.add(session.token)) return
         try {
-            eventPublisher.publishEvent(LogoutEvent(session, reason))
+            eventPublisher.publishEvent(LogoutEvent(session, reason, ipAddress ?: session.ipAddress))
             loginSessionRepository.save(session.copy(loggedOutAt = logoutTime ?: LocalDateTime.now(ZoneOffset.UTC)))
             log.info("[ApiTokenStore] session ended for {} ({})", session.studentEmail, reason)
         } finally {

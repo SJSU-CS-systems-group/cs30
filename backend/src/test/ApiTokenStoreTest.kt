@@ -177,6 +177,26 @@ class ApiTokenStoreTest {
     }
 
     @Test
+    fun `logout event carries the logout IP, or the login IP when the student did not log out`() {
+        val session = LoginSession(
+            token = "test-token",
+            studentEmail = "student@sjsu.edu",
+            ipAddress = "192.168.1.1",
+            platform = "web",
+        )
+        every { loginSessionRepository.findById("test-token") } returns Optional.of(session)
+        every { loginSessionRepository.save(any()) } answers { firstArg() }
+
+        tokenStore.revokeByToken("test-token", "10.0.0.9")
+        tokenStore.revokeByToken("test-token") // e.g. a TA kick
+
+        verifyOrder {
+            eventPublisher.publishEvent(match<LogoutEvent> { it.ipAddress == "10.0.0.9" })
+            eventPublisher.publishEvent(match<LogoutEvent> { it.ipAddress == "192.168.1.1" })
+        }
+    }
+
+    @Test
     fun `revokeByToken should do nothing for non-existent token`() {
         every { loginSessionRepository.findById("invalid-token") } returns Optional.empty()
 

@@ -225,6 +225,10 @@ Query param: `problem` (optional, label only). Body: `LockdownViolation` — `{ 
 `section_{n}/ActivityLogs/{date}/{email}_{date}_activity.csv` in the student's course git repo
 (`GitService.appendActivityLog` — not committed yet, see below).
 
+The row's `token` column is `TOKEN@IP`: the session token and the address the event came from. A
+`LoggedOut` row has the address the student logged out from, or the login address when the session
+timed out or a TA ended it. Rows written before this format have the token alone.
+
 ### `POST /api/activity/commit`
 No body. Commits that day's activity log CSV(s) to git (`GitService.commitActivityLog`), called when a
 lockdown session ends. `401` if no valid Bearer token, else `202 Accepted`.

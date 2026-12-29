@@ -16,10 +16,14 @@ class ActivityLogService(
     /**
      * Timestamps are stamped from the server's own UTC clock, never trusted from the client:
      * violation.timestampMs reflects the student's local machine clock, which isn't tamper-evident.
+     *
+     * The token column is written as TOKEN@IP. [ipAddress] is where the event came from, which can
+     * differ from the login IP in login_sessions if the token is used from another machine.
      */
     fun recordEvent(
         studentEmail: String,
         token: String,
+        ipAddress: String,
         problem: String,
         violation: LockdownViolation,
         platform: String,
@@ -33,7 +37,7 @@ class ActivityLogService(
         val date = now.atZone(ZoneOffset.UTC).toLocalDate().toString()
         val timestampMs = now.toEpochMilli()
         val safeDetail = violation.detail?.replace("\"", "\"\"") ?: ""
-        val row = "\"$token\",$timestampMs,$now,$platform,\"$problem\",${violation.kind.name},\"$safeDetail\""
+        val row = "\"$token@$ipAddress\",$timestampMs,$now,$platform,\"$problem\",${violation.kind.name},\"$safeDetail\""
         // Callers decide whether a write failure here should be swallowed (ActivityController,
         // fire-and-forget for the live lockdown UI) or allowed to propagate (the logout hook,
         // which needs this to actually block logout on failure) — this method itself always throws.
