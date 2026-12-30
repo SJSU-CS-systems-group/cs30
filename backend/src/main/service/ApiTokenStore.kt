@@ -32,11 +32,16 @@ class ApiTokenStore(
     // twice, or a heartbeat racing the background sweep for the same expired session).
     private val endingSessions = ConcurrentHashMap.newKeySet<String>()
 
-    fun hasActiveSession(email: String): Boolean {
-        val session = loginSessionRepository.findFirstByStudentEmailAndLoggedOutAtIsNull(email) ?: return false
-        // Also check TTL - session might be expired but loggedOutAt not yet set
-        return !isExpired(session)
-    }
+    fun hasActiveSession(email: String): Boolean =
+        loginSessionRepository.findFirstByStudentEmailAndLoggedOutAtIsNull(email)?.let(::isActive) ?: false
+
+    /**
+     * The one "is this session live" rule: not logged out AND heartbeat within the TTL. The TTL half
+     * matters because loggedOutAt is only stamped by the background sweep, up to a minute after
+     * expiry (or later if that logout is blocked) - so loggedOutAt == null alone overstates who is
+     * online (e.g. the TA dashboard's Active status, #304).
+     */
+    fun isActive(session: LoginSession): Boolean = session.loggedOutAt == null && !isExpired(session)
 
     /** Required, not best-effort: resolution is a DB read by token, so a token whose row never got saved could never resolve to anything anyway. */
     fun generate(email: String, platform: String, ipAddress: String): String {

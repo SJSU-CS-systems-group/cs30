@@ -72,8 +72,8 @@ class TaController(
         // Most recent session per student (for login time, IP, platform)
         val mostRecentSessions = sessionsByEmail.mapValues { it.value.first() }
 
-        // Get active sessions separately
-        val activeSessions = allSessions.filter { it.loggedOutAt == null }
+        // Live sessions only: not logged out and heartbeat within the TTL
+        val activeSessions = allSessions.filter(tokenStore::isActive)
             .associateBy { it.studentEmail }
 
         // Most recent COMPLETED session per student (for last logout time from previous session)
@@ -138,6 +138,7 @@ class TaController(
         }
 
         val sessions = loginSessionRepository.findByStudentEmailInAndLoggedOutAtIsNull(allStudents)
+            .filter(tokenStore::isActive)
             .filter { !it.platform.startsWith("ta-") } // Exclude TA sessions
             .map { session ->
                 TaSessionInfo(
@@ -213,6 +214,7 @@ class TaController(
 
         val activeSessions = if (allStudents.isNotEmpty()) {
             loginSessionRepository.findByStudentEmailInAndLoggedOutAtIsNull(allStudents)
+                .filter(tokenStore::isActive)
                 .filter { !it.platform.startsWith("ta-") }
         } else {
             emptyList()
@@ -283,6 +285,7 @@ class TaController(
         }
 
         val sessions = loginSessionRepository.findByStudentEmailInAndLoggedOutAtIsNull(students)
+            .filter(tokenStore::isActive)
             .filter { !it.platform.startsWith("ta-") }
             .map { session ->
                 TaSessionInfo(
