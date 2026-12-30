@@ -67,7 +67,7 @@ fun TaDashboard(ta: TaUser, onLogout: () -> Unit) {
     }
 
     // Refresh sections data
-    LaunchedEffect(Unit) { pollEvery(SECTIONS_REFRESH_MS) { refreshSections() } }
+    LaunchedEffect(Unit) { pollEvery("sections", SECTIONS_REFRESH_MS) { refreshSections() } }
 
     val clearTokenAndLogout: () -> Unit = {
         ApiToken.value = null
@@ -84,7 +84,7 @@ fun TaDashboard(ta: TaUser, onLogout: () -> Unit) {
     // A transient network failure is skipped by pollEvery - never a logout. Logging out swaps TaApp
     // to the login screen, which disposes this dashboard and cancels the loop.
     LaunchedEffect(Unit) {
-        pollEvery(HEARTBEAT_MS) {
+        pollEvery("heartbeat", HEARTBEAT_MS) {
             if (!service.checkSession().hasActiveSession) clearTokenAndLogout()
         }
     }
@@ -197,7 +197,8 @@ fun TaDashboard(ta: TaUser, onLogout: () -> Unit) {
                                 try {
                                     refreshSections()
                                 } catch (e: Throwable) {
-                                    // Failed manual refresh - the poll loop retries within SECTIONS_REFRESH_MS
+                                    // The poll loop retries within SECTIONS_REFRESH_MS
+                                    println("[TaDashboard] manual refresh failed: ${e.message}")
                                 }
                             }
                         },

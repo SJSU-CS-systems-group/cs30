@@ -54,7 +54,7 @@ fun TaLabsScreen(
     }
 
     LaunchedEffect(labs) {
-        pollEvery(LAB_TIMER_REFRESH_MS) {
+        pollEvery("lab timers", LAB_TIMER_REFRESH_MS) {
             val timers = mutableMapOf<String, Long?>()
             for (lab in labs) {
                 try {
@@ -63,6 +63,7 @@ fun TaLabsScreen(
                     throw e
                 } catch (e: Throwable) {
                     // Throwable: on wasm a rejected fetch is a JsException. Skip just this lab.
+                    println("[TaLabs] lab ${lab.labNumber} timer fetch failed, skipping: ${e.message}")
                 }
             }
             labTimers = timers

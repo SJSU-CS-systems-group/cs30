@@ -19,7 +19,7 @@ class PollingTest {
     fun `a tick failing with a non-Exception throwable does not stop later ticks`() = runTest {
         var ticks = 0
         val job = launch {
-            pollEvery(1_000) {
+            pollEvery("test", 1_000) {
                 ticks++
                 if (ticks == 1) throw NotAnException()
             }
@@ -35,7 +35,7 @@ class PollingTest {
     @Test
     fun `cancelling the caller stops the loop`() = runTest {
         var ticks = 0
-        val job = launch { pollEvery(1_000) { ticks++ } }
+        val job = launch { pollEvery("test", 1_000) { ticks++ } }
 
         runCurrent()
         job.cancel()
