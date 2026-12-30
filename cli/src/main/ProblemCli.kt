@@ -36,14 +36,8 @@ class AddProblem(
     @Option(names = ["--problem-zip"], description = ["Path to the problem ZIP file"], required = true)
     var problemZip: String = ""
 
-    @Option(names = ["--course-code"], description = ["Course code (e.g. CS-200)"], required = true)
+    @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var courseCode: String = ""
-
-    @Option(names = ["--year"], description = ["Course year"], required = true)
-    var year: Int = 0
-
-    @Option(names = ["--semester"], description = ["Semester (e.g. Fall, Spring)"], required = true)
-    var semester: String = ""
 
     override fun call(): Int {
         val zipFile = java.io.File(problemZip)
@@ -52,7 +46,7 @@ class AddProblem(
             return 1
         }
 
-        cli.out("Uploading '${zipFile.name}' to $courseCode $semester $year...")
+        cli.out("Uploading '${zipFile.name}' to $courseCode...")
 
         return try {
             val headers = HttpHeaders().apply {
@@ -63,8 +57,6 @@ class AddProblem(
             val body = LinkedMultiValueMap<String, Any>().apply {
                 add("file", FileSystemResource(zipFile))
                 add("courseCode", courseCode)
-                add("year", year.toString())
-                add("semester", semester)
             }
             val response = RestTemplate().postForObject(
                 "$backendUrl/api/ta/problems/upload",
@@ -106,14 +98,8 @@ class AddProblems(
     @Option(names = ["--problems-dir"], description = ["Path to directory containing problem folders"], required = true)
     var problemsDir: String = ""
 
-    @Option(names = ["--course-code"], description = ["Course code (e.g. CS-200)"], required = true)
+    @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var courseCode: String = ""
-
-    @Option(names = ["--year"], description = ["Course year"], required = true)
-    var year: Int = 0
-
-    @Option(names = ["--semester"], description = ["Semester (e.g. Fall, Spring)"], required = true)
-    var semester: String = ""
 
     override fun call(): Int {
         val dir = java.io.File(problemsDir)
@@ -122,7 +108,7 @@ class AddProblems(
             return 1
         }
 
-        cli.out("Uploading problems from '$problemsDir' to $courseCode $semester $year...")
+        cli.out("Uploading problems from '$problemsDir' to $courseCode...")
 
         return try {
             val zipped = zipDir(dir)
@@ -136,8 +122,6 @@ class AddProblems(
                     override fun getFilename() = "problems.zip"
                 })
                 add("courseCode", courseCode)
-                add("year", year.toString())
-                add("semester", semester)
             }
             val response = RestTemplate().postForObject(
                 "$backendUrl/api/ta/problems/upload-batch",
@@ -238,17 +222,8 @@ class UpdateProblemLanguage(
     private val courseService: CourseService,
 ) : BaseCommand(), Callable<Int> {
 
-    @Option(names = ["--course-code"], description = ["Course code (e.g., CS30)"], required = true)
+    @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var courseCode: String = ""
-
-    @Option(names = ["--year"], description = ["Course year"], required = true)
-    var year: Int = 0
-
-    @Option(names = ["--semester"], description = ["Course semester (e.g., Fall, Spring)"], required = true)
-    var semester: String = ""
-
-    @Option(names = ["--section"], description = ["Section number"], required = true)
-    var section: Int = 0
 
     @Option(names = ["--lab"], description = ["Lab number"], required = true)
     var labNumber: Int = 0
@@ -260,13 +235,13 @@ class UpdateProblemLanguage(
     var language: String = ""
 
     override fun call(): Int {
-        val course = courseRepository.findByCodeAndYearAndSemesterAndSection(courseCode, year, semester, section)
+        val course = courseRepository.findByCode(courseCode)
         if (course == null) {
-            cli.err("ERROR: Course not found: $courseCode $year $semester Section $section${courseService.currentOrFutureCoursesSuffix()}")
+            cli.err("ERROR: Course not found: $courseCode${courseService.currentOrFutureCoursesSuffix()}")
             return 1
         }
 
-        cli.out("Updating language for problem '$problemName' in $courseCode Section $section, Lab $labNumber")
+        cli.out("Updating language for problem '$problemName' in $courseCode, Lab $labNumber")
         cli.out("")
 
         return try {
@@ -298,55 +273,26 @@ class ValidateCourse(
     private val courseService: CourseService,
 ) : BaseCommand(), Callable<Int> {
 
-    @Option(names = ["--course-code"], description = ["Course code (e.g., CS30)"], required = true)
+    @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var courseCode: String = ""
 
-    @Option(names = ["--year"], description = ["Course year"], required = true)
-    var year: Int = 0
-
-    @Option(names = ["--semester"], description = ["Course semester (e.g., Fall, Spring)"], required = true)
-    var semester: String = ""
-
-    @Option(names = ["--section"], description = ["Section number, or 'all'"], required = true)
-    var section: String = ""
-
     override fun call(): Int {
-        val courses = if (section.equals("all", ignoreCase = true)) {
-            courseRepository.findByCodeAndYearAndSemester(courseCode, year, semester)
-        } else {
-            val sectionNum = section.toIntOrNull()
-            if (sectionNum == null) {
-                cli.err("ERROR: Invalid section number: $section")
-                return 1
-            }
-            val course = courseRepository.findByCodeAndYearAndSemesterAndSection(courseCode, year, semester, sectionNum)
-            if (course != null) listOf(course) else emptyList()
-        }
-
-        if (courses.isEmpty()) {
-            cli.err("ERROR: Course not found: $courseCode $year $semester Section $section${courseService.currentOrFutureCoursesSuffix()}")
+        val course = courseRepository.findByCode(courseCode)
+        if (course == null) {
+            cli.err("ERROR: Course not found: $courseCode${courseService.currentOrFutureCoursesSuffix()}")
             return 1
         }
-
-        val problemGitRepo = courses.first().problemGitRepo
+        val problemGitRepo = course.problemGitRepo
         if (problemGitRepo.isBlank()) {
             cli.err("ERROR: Course does not have a problem git repository configured")
             return 1
         }
 
-        cli.out("Validating problems for $courseCode $year $semester")
+        cli.out("Validating problems for $courseCode")
         cli.out("Problem repository: $problemGitRepo")
         cli.out("")
 
-        // Collect all unique problems from all sections
-        val allProblems = mutableSetOf<String>()
-        for (course in courses) {
-            for (lab in course.labs) {
-                for (problem in lab.problems) {
-                    allProblems.add(problem.name)
-                }
-            }
-        }
+        val allProblems = course.labs.flatMap { lab -> lab.problems.map { it.name } }.toSet()
 
         if (allProblems.isEmpty()) {
             cli.out("No problems found in course.")

@@ -62,7 +62,7 @@ class TaControllerTest {
     @Autowired lateinit var problemService: ProblemService
 
     private val ownCourse = Course(
-        id = "course-1", code = "CS30", section = 1, year = 2026, semester = "Fall",
+        id = "course-1", code = "CS30", section = 1,
         language = "python", problemGitRepo = "/pool", taEmails = mutableSetOf("ta@sjsu.edu"),
     ).apply {
         addLab(ScheduledLab(id = "lab-own", labNumber = 1).apply {
@@ -71,7 +71,7 @@ class TaControllerTest {
     }
 
     private val otherCourse = Course(
-        id = "course-2", code = "CS30", section = 2, year = 2026, semester = "Fall",
+        id = "course-2", code = "CS30", section = 2,
         language = "python", problemGitRepo = "/pool",
     ).apply {
         addLab(ScheduledLab(id = "lab-other", labNumber = 1).apply {

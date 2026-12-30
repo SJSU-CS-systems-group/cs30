@@ -67,10 +67,10 @@ class Cs30ApiClientTest {
     fun `labPlan sends the token, asks for the lab by query, and parses the plan`() {
         body = planJson
 
-        val plan = client().labPlan("CS 30", 2026, "Spring", 1, 1)
+        val plan = client().labPlan("CS 30", 1)
 
         assertEquals("Bearer secret", receivedAuthorization)
-        assertEquals("/api/admin/canvas/lab?code=CS+30&year=2026&semester=Spring&section=1&lab=1", receivedTarget)
+        assertEquals("/api/admin/canvas/lab?code=CS+30&lab=1", receivedTarget)
         assertEquals("CS30", plan.courseCode)
         assertEquals(1, plan.labNumber)
         assertEquals(LocalDateTime.of(2026, 2, 10, 10, 0), plan.startDateTime)
@@ -88,10 +88,10 @@ class Cs30ApiClientTest {
               "fileName":"submission-2026-07-27T21-39-23.py","code":"print(1)\n","submittedAt":"2026-07-27T21-39-23"}}]
         """.trimIndent()
 
-        val submissions = client().bestSubmissions("CS30", 2026, "Spring", 1, 1, "baby shark")
+        val submissions = client().bestSubmissions("CS30", 1, "baby shark")
 
         assertEquals(
-            "/api/admin/canvas/lab/submissions?code=CS30&year=2026&semester=Spring&section=1&lab=1&problem=baby+shark",
+            "/api/admin/canvas/lab/submissions?code=CS30&lab=1&problem=baby+shark",
             receivedTarget,
         )
         assertEquals(1, submissions.size)
@@ -101,18 +101,18 @@ class Cs30ApiClientTest {
         assertEquals("2026-07-27T21-39-23", submissions[0].submission.submittedAt)
 
         body = "[]"
-        assertTrue(client().bestSubmissions("CS30", 2026, "Spring", 1, 1, "babyshark").isEmpty())
+        assertTrue(client().bestSubmissions("CS30", 1, "babyshark").isEmpty())
     }
 
     @Test
     fun `findCourses sends only the filters given and parses the list`() {
-        body = """[{"code":"CS30","year":2026,"semester":"Spring","section":1}]"""
+        body = """[{"code":"CS30-S26-S1","section":1}]"""
 
-        assertEquals(listOf(CourseRef("CS30", 2026, "Spring", 1)), client().findCourses(CourseQuery("cs 3")))
+        assertEquals(listOf(CourseRef("CS30-S26-S1", 1)), client().findCourses(CourseQuery("cs 3")))
         assertEquals("/api/admin/canvas/courses?code=cs+3", receivedTarget)
 
-        client().findCourses(CourseQuery("cs30", year = 2026, semester = "spr", section = 2))
-        assertEquals("/api/admin/canvas/courses?code=cs30&year=2026&semester=spr&section=2", receivedTarget)
+        client().findCourses(CourseQuery("cs30", active = true))
+        assertEquals("/api/admin/canvas/courses?code=cs30&active=true", receivedTarget)
 
         body = "[]"
         assertTrue(client().findCourses(CourseQuery(active = true)).isEmpty())
@@ -182,7 +182,7 @@ class Cs30ApiClientTest {
         status = 401
         body = """{"error":"Valid CLI token required"}"""
 
-        val message = failure { client("wrong").labPlan("CS30", 2026, "Spring", 1, 1) }
+        val message = failure { client("wrong").labPlan("CS30", 1) }
 
         assertEquals("the server rejected the CLI token: Valid CLI token required", message)
     }
@@ -190,17 +190,17 @@ class Cs30ApiClientTest {
     @Test
     fun `a refusal or a miss is reported in the server's words`() {
         status = 403
-        body = """{"error":"This token is not the TA for CS30 section 1 (Spring 2026)"}"""
+        body = """{"error":"This token is not the TA for CS30"}"""
         assertEquals(
-            "This token is not the TA for CS30 section 1 (Spring 2026)",
-            failure { client().labPlan("CS30", 2026, "Spring", 1, 1) },
+            "This token is not the TA for CS30",
+            failure { client().labPlan("CS30", 1) },
         )
 
         status = 404
-        body = """{"error":"Lab 9 not found in CS30 section 1. Labs: 1, 2"}"""
+        body = """{"error":"Lab 9 not found in CS30. Labs: 1, 2"}"""
         assertEquals(
-            "Lab 9 not found in CS30 section 1. Labs: 1, 2",
-            failure { client().labPlan("CS30", 2026, "Spring", 1, 9) },
+            "Lab 9 not found in CS30. Labs: 1, 2",
+            failure { client().labPlan("CS30", 9) },
         )
     }
 
@@ -210,10 +210,10 @@ class Cs30ApiClientTest {
         contentType = "text/html"
         body = "<html>Bad Gateway</html>"
 
-        val message = failure { client().bestSubmissions("CS30", 2026, "Spring", 1, 1, "babyshark") }
+        val message = failure { client().bestSubmissions("CS30", 1, "babyshark") }
 
         assertEquals(
-            "read submissions for babyshark in lab 1 of CS30 section 1 failed: HTTP 502: <html>Bad Gateway</html>",
+            "read submissions for babyshark in lab 1 of CS30 failed: HTTP 502: <html>Bad Gateway</html>",
             message,
         )
     }
@@ -223,7 +223,7 @@ class Cs30ApiClientTest {
         val url = baseUrl()
         server.stop(0)
 
-        val message = failure { Cs30ApiClient(url, "secret").labPlan("CS30", 2026, "Spring", 1, 1) }
+        val message = failure { Cs30ApiClient(url, "secret").labPlan("CS30", 1) }
 
         assertTrue(message.startsWith("cannot reach $url: "), message)
         // The JDK's ConnectException carries no message; the class name stands in rather than "null".
@@ -234,11 +234,11 @@ class Cs30ApiClientTest {
     fun `missing configuration is reported before any request is made`() {
         assertEquals(
             "no cs30 server configured: pass --server, set CS30_BACKEND_URL, or put cs30.backend.url in cs30.properties",
-            failure { Cs30ApiClient("", "secret").labPlan("CS30", 2026, "Spring", 1, 1) },
+            failure { Cs30ApiClient("", "secret").labPlan("CS30", 1) },
         )
         assertEquals(
             "no CLI token: pass --token, set CS30_ADMIN_TOKEN, or put cs30.cli.token in cs30.properties",
-            failure { client(token = " ").labPlan("CS30", 2026, "Spring", 1, 1) },
+            failure { client(token = " ").labPlan("CS30", 1) },
         )
         assertNull(receivedTarget, "nothing should have reached the server")
     }

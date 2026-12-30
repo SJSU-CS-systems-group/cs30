@@ -29,9 +29,6 @@ import kotlin.system.exitProcess
 
 data class LabFileInput(
     val code: String,
-    val year: Int,
-    val semester: String,
-    val section: Int,
     val labNumber: Int,
     @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
     val startDateTime: LocalDateTime,

@@ -59,9 +59,6 @@ class CourseYamlSyncIntegrationTest {
 
     private fun courseFile(vararg sections: Int): File {
         val yaml = buildString {
-            appendLine("code: $code")
-            appendLine("year: 2026")
-            appendLine("semester: Fall")
             appendLine("startDate: \"2026-08-19\"")
             appendLine("endDate: \"2026-12-15\"")
             appendLine("studentGitRepo: $studentRepo")
@@ -69,7 +66,8 @@ class CourseYamlSyncIntegrationTest {
             appendLine("language: Java")
             appendLine("sections:")
             sections.forEach { section ->
-                appendLine("  - number: $section")
+                appendLine("  - code: ${code(section)}")
+                appendLine("    number: $section")
                 appendLine("    tas:")
                 appendLine("      - ta$section@sjsu.edu")
                 appendLine("      - ta${section}b@sjsu.edu")
@@ -114,8 +112,11 @@ class CourseYamlSyncIntegrationTest {
 
     private fun commitCount() = git("rev-list", "--count", "HEAD").toIntOrNull() ?: 0
 
+    /** Each section is its own course, identified by its own code; all of them share [studentRepo]. */
+    private fun code(section: Int) = "$code-S$section"
+
     private fun roster(section: Int): List<String> =
-        courseYamlService.findSections(code, 2026, "Fall").single { it.section == section }.students.sorted()
+        courseYamlService.findCoursesInRepo(studentRepo).single { it.section == section }.students.sorted()
 
     @Test
     fun `importing a course writes the file once, not once per section`() {
@@ -126,6 +127,7 @@ class CourseYamlSyncIntegrationTest {
 
         val written: CourseInput = courseYamlService.mapper.readValue(syncedFile())
         assertEquals(listOf(1, 2), written.sections.map { it.number })
+        assertEquals(listOf(code(1), code(2)), written.sections.map { it.code })
     }
 
     @Test
@@ -136,7 +138,7 @@ class CourseYamlSyncIntegrationTest {
         // The exact path that lost three students in issue #252.
         assertEquals(
             0,
-            runCli("addstudent", "--course-code", code, "--year", "2026", "--semester", "Fall", "--section", "1", "--email", "added@sjsu.edu")
+            runCli("addstudent", "--course-code", code(1), "--email", "added@sjsu.edu")
         )
 
         val written: CourseInput = courseYamlService.mapper.readValue(syncedFile())
@@ -163,16 +165,13 @@ class CourseYamlSyncIntegrationTest {
     }
 
     @Test
-    fun `changing the end date for all sections writes the file once`() {
+    fun `changing one course's end date rewrites the shared file once`() {
         runCli("addcourse", "--course-file", courseFile(1, 2).absolutePath)
         val before = commitCount()
 
-        assertEquals(
-            0,
-            runCli("changeenddate", "--course-code", code, "--year", "2026", "--semester", "Fall", "--section", "all", "--end-date", "2026-12-20")
-        )
+        assertEquals(0, runCli("changeenddate", "--course-code", code(1), "--end-date", "2026-12-20"))
 
-        assertEquals(before + 1, commitCount(), "both sections changed in one transaction, so one commit")
+        assertEquals(before + 1, commitCount(), "one change, so one commit")
         val written: CourseInput = courseYamlService.mapper.readValue(syncedFile())
         assertEquals("2026-12-20", written.endDate.toString())
     }
@@ -184,7 +183,7 @@ class CourseYamlSyncIntegrationTest {
         val exported = File(tempDir, "exported.yml")
         assertEquals(
             0,
-            runCli("exportcourse", "--course-code", code, "--year", "2026", "--semester", "Fall", "--output", exported.absolutePath)
+            runCli("exportcourse", "--course-code", code(2), "--output", exported.absolutePath)
         )
 
         assertEquals(syncedFile().readText(), exported.readText())
@@ -197,7 +196,7 @@ class CourseYamlSyncIntegrationTest {
         // If the collection is lazy this throws LazyInitializationException, and every student
         // lab-access check fails with it.
         runCli("addcourse", "--course-file", courseFile(1).absolutePath)
-        val courseId = courseYamlService.findSections(code, 2026, "Fall").single().id
+        val courseId = courseRepository.findByCode(code(1))!!.id
 
         val detached = courseRepository.findById(courseId).orElseThrow()
 

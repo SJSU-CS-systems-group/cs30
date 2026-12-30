@@ -42,17 +42,8 @@ class Course2Canvas() : BaseCommand(), Callable<Int> {
 
     // Prefixed cs30- so the course being read from is never confused with the Canvas course
     // being written to, which the --canvas-* options name.
-    @Option(names = ["--cs30-course-code"], description = ["cs30 course code (Ex: CS30)"], required = true)
+    @Option(names = ["--cs30-course-code"], description = ["cs30 course code, e.g. CS30-F26-S1"], required = true)
     var code: String = ""
-
-    @Option(names = ["--cs30-year"], description = ["cs30 course year"], required = true)
-    var year: Int = 0
-
-    @Option(names = ["--cs30-semester"], description = ["cs30 course semester"], required = true)
-    var semester: String = ""
-
-    @Option(names = ["--cs30-section"], description = ["cs30 course section"], required = true)
-    var section: Int = 0
 
     @Option(names = ["--cs30-lab"], description = ["cs30 lab number"], required = true)
     var lab: Int = 0
@@ -98,13 +89,13 @@ class Course2Canvas() : BaseCommand(), Callable<Int> {
             return 1
         }
         val plan = try {
-            cs30.labPlan(code, year, semester, section, lab)
+            cs30.labPlan(code, lab)
         } catch (e: Cs30ApiException) {
             cli.err("ERROR: ${e.message}")
             return 1
         }
         if (plan.problems.isEmpty()) {
-            cli.err("ERROR: lab $lab in $code section $section has no problems")
+            cli.err("ERROR: lab $lab in $code has no problems")
             return 1
         }
         if (reportCollisions(cli, plan.labNumber, plan.problems)) return 1
@@ -335,9 +326,8 @@ internal fun <T> bulletList(items: List<T>, line: (T) -> String): String =
  * The submissions come through the server (Cs30ApiClient), one call per problem, so this never
  * needs the student repository - it runs anywhere the server can be reached.
  *
- * Both courses may be named by a fragment: the server matches the cs30 code as a substring, with
- * the other --cs30-* options only narrowing the match, and the Canvas name/code is matched the
- * same way here. A fragment that fits several courses is an error listing them, and one that fits
+ * Both courses may be named by a fragment: the server matches the cs30 code as a substring, and
+ * the Canvas name/code is matched the same way here. A fragment that fits several courses is an error listing them, and one that fits
  * none lists the active courses to pick from.
  */
 @Command(
@@ -359,23 +349,10 @@ class Submissions2Canvas() : BaseCommand(), Callable<Int> {
     // being written to, which the --canvas-* options name.
     @Option(
         names = ["--cs30-course-code"],
-        description = ["cs30 course code, or a fragment of one that matches a single course (Ex: CS30)"],
+        description = ["cs30 course code, or a fragment of one that matches a single course (e.g. CS30-F26-S1)"],
         required = true,
     )
     var code: String = ""
-
-    // Nullable so an omitted filter is not applied, rather than filtering on year 0 or section 0.
-    @Option(names = ["--cs30-year"], description = ["cs30 course year; narrows the match"])
-    var year: Int? = null
-
-    @Option(
-        names = ["--cs30-semester"],
-        description = ["cs30 course semester, or a fragment of one; narrows the match"],
-    )
-    var semester: String? = null
-
-    @Option(names = ["--cs30-section"], description = ["cs30 course section; narrows the match"])
-    var section: Int? = null
 
     @Option(names = ["--cs30-lab"], description = ["cs30 lab number"], required = true)
     var lab: Int = 0
@@ -411,7 +388,7 @@ class Submissions2Canvas() : BaseCommand(), Callable<Int> {
             val course = resolveCourse() ?: return 1
             // Said up front, so the user sees which course a fragment picked.
             cli.out("cs30 course: ${course.describe()}")
-            course to cs30.labPlan(course.code, course.year, course.semester, course.section, lab)
+            course to cs30.labPlan(course.code, lab)
         } catch (e: Cs30ApiException) {
             cli.err("ERROR: ${e.message}")
             return 1
@@ -446,7 +423,7 @@ class Submissions2Canvas() : BaseCommand(), Callable<Int> {
      * from. The server does the matching, over the courses this token may see.
      */
     private fun resolveCourse(): CourseRef? {
-        val query = CourseQuery(code, year, semester, section)
+        val query = CourseQuery(code)
         val matches = cs30.findCourses(query)
         when (matches.size) {
             1 -> return matches.single()
@@ -456,7 +433,7 @@ class Submissions2Canvas() : BaseCommand(), Callable<Int> {
             )
             else -> cli.err(
                 "ERROR: multiple cs30 courses match $query:" + bulletList(matches) { it.describe() } +
-                    "\nNarrow it with --cs30-year, --cs30-semester or --cs30-section."
+                    "\nGive more of the code, or all of it."
             )
         }
         return null
@@ -506,8 +483,7 @@ class Submissions2Canvas() : BaseCommand(), Callable<Int> {
 
             // And one call per problem gives every student's best submission on the cs30 side.
             val bestByEmail = cs30.bestSubmissions(
-                cs30Course.code, cs30Course.year, cs30Course.semester, cs30Course.section,
-                plan.labNumber, problem.name,
+                cs30Course.code, plan.labNumber, problem.name,
             ).associateBy { it.email }
 
             for (email in plan.studentEmails) {

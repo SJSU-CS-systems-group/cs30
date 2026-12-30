@@ -61,9 +61,6 @@ class Cs30ApiClient(
                 "/api/admin/canvas/courses",
                 listOfNotNull(
                     query.code?.let { "code" to it },
-                    query.year?.let { "year" to it.toString() },
-                    query.semester?.let { "semester" to it },
-                    query.section?.let { "section" to it.toString() },
                     ("active" to "true").takeIf { query.active },
                 ),
                 "list courses matching $query",
@@ -71,29 +68,26 @@ class Cs30ApiClient(
         )
 
     /** The lab as the Canvas commands need it. Throws Cs30ApiException when it cannot be read. */
-    fun labPlan(code: String, year: Int, semester: String, section: Int, lab: Int): CanvasLabPlan =
+    fun labPlan(code: String, lab: Int): CanvasLabPlan =
         mapper.readValue(
             get(
                 "/api/admin/canvas/lab",
-                labQuery(code, year, semester, section, lab),
-                "read lab $lab of $code section $section",
+                labQuery(code, lab),
+                "read lab $lab of $code",
             )
         )
 
     /** Every enrolled student's best submission for one problem of the lab - students without one are absent. */
     fun bestSubmissions(
         code: String,
-        year: Int,
-        semester: String,
-        section: Int,
         lab: Int,
         problem: String,
     ): List<StudentBestSubmission> =
         mapper.readValue(
             get(
                 "/api/admin/canvas/lab/submissions",
-                labQuery(code, year, semester, section, lab) + ("problem" to problem),
-                "read submissions for $problem in lab $lab of $code section $section",
+                labQuery(code, lab) + ("problem" to problem),
+                "read submissions for $problem in lab $lab of $code",
             )
         )
 
@@ -115,11 +109,8 @@ class Cs30ApiClient(
     private fun serverMessage(body: String): String =
         mapper.readValue<Map<String, String?>>(body)["message"] ?: "OK"
 
-    private fun labQuery(code: String, year: Int, semester: String, section: Int, lab: Int) = listOf(
+    private fun labQuery(code: String, lab: Int) = listOf(
         "code" to code,
-        "year" to year.toString(),
-        "semester" to semester,
-        "section" to section.toString(),
         "lab" to lab.toString(),
     )
 

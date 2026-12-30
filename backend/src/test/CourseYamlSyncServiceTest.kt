@@ -19,7 +19,7 @@ class CourseYamlSyncServiceTest {
     private lateinit var courseYamlService: CourseYamlService
     private lateinit var gitService: GitService
 
-    private val target = CourseYamlTarget("CMPE30", 2026, "Fall", "/repos/students")
+    private val target = CourseYamlTarget("/repos/students")
 
     private fun settings(enabled: Boolean = true, removeOnEmpty: Boolean = true) =
         CourseYamlSyncSettings(enabled, "course.yml", "update course.yml", removeOnEmpty)
@@ -32,7 +32,7 @@ class CourseYamlSyncServiceTest {
         courseYamlService = mockk(relaxed = true)
         gitService = mockk(relaxed = true)
         every { gitService.repositoryExists(any()) } returns true
-        every { courseYamlService.findSections(any(), any(), any()) } returns listOf(mockk<Course>(relaxed = true))
+        every { courseYamlService.findCoursesInRepo(any()) } returns listOf(mockk<Course>(relaxed = true))
         every { courseYamlService.render(any()) } returns "code: CMPE30\n"
     }
 
@@ -89,7 +89,7 @@ class CourseYamlSyncServiceTest {
         }
         // Same thread, next transaction: the rolled-back request must not reappear.
         inTransaction {
-            service.requestSync(CourseYamlTarget("CMPE30", 2026, "Spring", "/repos/spring"))
+            service.requestSync(CourseYamlTarget("/repos/spring"))
         }
 
         verify(exactly = 0) { gitService.saveTextToRepo("/repos/students", any(), any(), any()) }
@@ -122,7 +122,7 @@ class CourseYamlSyncServiceTest {
 
     @Test
     fun `deleting the last section removes the file`() {
-        every { courseYamlService.findSections(any(), any(), any()) } returns emptyList()
+        every { courseYamlService.findCoursesInRepo(any()) } returns emptyList()
 
         inTransaction { service().requestSync(target) }
 
@@ -134,9 +134,7 @@ class CourseYamlSyncServiceTest {
 
     private fun courseIn(repo: java.io.File): Course {
         val course = mockk<Course>(relaxed = true)
-        every { course.code } returns "CMPE30"
-        every { course.year } returns 2026
-        every { course.semester } returns "Fall"
+        every { course.code } returns "CMPE30-F26-S1"
         every { course.studentGitRepo } returns repo.absolutePath
         return course
     }

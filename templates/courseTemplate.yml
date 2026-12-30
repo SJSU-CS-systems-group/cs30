@@ -1,13 +1,12 @@
-code: CS30
-year: 2024
-semester: Fall
+# One file per student repo: list every section whose work is stored in studentGitRepo.
 startDate: "2024-09-01"
 endDate: "2024-12-15"
 studentGitRepo: /home/<user>/git-repos/CS30-students
 problemGitRepo: /home/<user>/git-repos/problems
 language: Java
 sections:
-  - number: 1
+  - code: CS30-F24-S1   # unique across the server; pass it to --course-code
+    number: 1            # names the section_1 folder in the student repo; cannot change later
     # A section may have several TAs. The older single `ta: <email>` form is still read.
     tas:
       - ta.section1@sjsu.edu
@@ -28,7 +27,8 @@ sections:
     students:
       - john.doe@sjsu.edu
       - jane.smith@sjsu.edu
-  - number: 2
+  - code: CS30-F24-S2
+    number: 2
     tas:
       - ta.section2@sjsu.edu
     labs:

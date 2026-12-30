@@ -54,10 +54,8 @@ class CourseServiceTest {
 
         // When
         courseService.createCourseWithStudents(
-            courseName = "CS-101",
-            courseSection = 1,
-            year = 2024,
-            semester = "Fall",
+            code = "CS-101",
+            section = 1,
             startDate = LocalDateTime.of(2024, 9, 1, 0, 0),
             endDate = LocalDateTime.of(2024, 12, 15, 0, 0),
             studentGitRepo = "/home/user/git/cs101-students",
@@ -73,8 +71,6 @@ class CourseServiceTest {
             courseRepository.save(match { course ->
                 course.code == "CS-101" &&
                         course.section == 1 &&
-                        course.year == 2024 &&
-                        course.semester == "Fall" &&
                         course.students.containsAll(students) &&
                         course.labs.size == 1
             })
@@ -86,31 +82,29 @@ class CourseServiceTest {
         // Given
         val course = Course(
             code = "CS-101",
-            section = 1,
-            year = 2024,
-            semester = "Fall"
+            section = 1
         )
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-101", 2024, "Fall", 1) } returns course
+        every { courseRepository.findByCode("CS-101") } returns course
         every { courseRepository.save(any()) } answers { firstArg() }
 
         // When
-        val result = courseService.addStudentToCourse("CS-101", 2024, "Fall", 1, "newstudent@test.edu")
+        val result = courseService.addStudentToCourse("CS-101", "newstudent@test.edu")
 
         // Then
-        Assertions.assertEquals("Added student newstudent@test.edu to course CS-101 (Section 1, Semester Fall, Year 2024)", result)
+        Assertions.assertEquals("Added student newstudent@test.edu to course CS-101", result)
         Assertions.assertTrue(course.students.contains("newstudent@test.edu"))
     }
 
     @Test
     fun `addStudentToCourse should return error when course not found`() {
         // Given
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-999", 2024, "Fall", 1) } returns null
+        every { courseRepository.findByCode("CS-999") } returns null
 
         // When
-        val result = courseService.addStudentToCourse("CS-999", 2024, "Fall", 1, "student@test.edu")
+        val result = courseService.addStudentToCourse("CS-999", "student@test.edu")
 
         // Then
-        Assertions.assertEquals("Course not found: CS-999 (Section 1, Semester Fall, Year 2024)", result)
+        Assertions.assertEquals("Course not found: CS-999", result)
     }
 
     @Test
@@ -118,18 +112,16 @@ class CourseServiceTest {
         // Given
         val course = Course(
             code = "CS-101",
-            section = 1,
-            year = 2024,
-            semester = "Fall"
+            section = 1
         )
         course.students.add("existing@test.edu")
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-101", 2024, "Fall", 1) } returns course
+        every { courseRepository.findByCode("CS-101") } returns course
 
         // When
-        val result = courseService.addStudentToCourse("CS-101", 2024, "Fall", 1, "existing@test.edu")
+        val result = courseService.addStudentToCourse("CS-101", "existing@test.edu")
 
         // Then
-        Assertions.assertEquals("Student existing@test.edu is already enrolled in CS-101 (Section 1, Semester Fall, Year 2024)", result)
+        Assertions.assertEquals("Student existing@test.edu is already enrolled in CS-101", result)
     }
 
     @Test
@@ -137,19 +129,17 @@ class CourseServiceTest {
         // Given
         val course = Course(
             code = "CS-101",
-            section = 1,
-            year = 2024,
-            semester = "Fall"
+            section = 1
         )
         course.students.add("student@test.edu")
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-101", 2024, "Fall", 1) } returns course
+        every { courseRepository.findByCode("CS-101") } returns course
         every { courseRepository.save(any()) } answers { firstArg() }
 
         // When
-        val result = courseService.removeStudentFromCourse("CS-101", 2024, "Fall", 1, "student@test.edu")
+        val result = courseService.removeStudentFromCourse("CS-101", "student@test.edu")
 
         // Then
-        Assertions.assertEquals("Removed student student@test.edu from course CS-101 (Section 1, Semester Fall, Year 2024)", result)
+        Assertions.assertEquals("Removed student student@test.edu from course CS-101", result)
         Assertions.assertFalse(course.students.contains("student@test.edu"))
     }
 
@@ -158,17 +148,15 @@ class CourseServiceTest {
         // Given
         val course = Course(
             code = "CS-101",
-            section = 1,
-            year = 2024,
-            semester = "Fall"
+            section = 1
         )
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-101", 2024, "Fall", 1) } returns course
+        every { courseRepository.findByCode("CS-101") } returns course
 
         // When
-        val result = courseService.removeStudentFromCourse("CS-101", 2024, "Fall", 1, "notexist@test.edu")
+        val result = courseService.removeStudentFromCourse("CS-101", "notexist@test.edu")
 
         // Then
-        Assertions.assertEquals("Student notexist@test.edu is not enrolled in CS-101 (Section 1, Semester Fall, Year 2024)", result)
+        Assertions.assertEquals("Student notexist@test.edu is not enrolled in CS-101", result)
     }
 
     @Test
@@ -177,17 +165,15 @@ class CourseServiceTest {
         val course = Course(
             code = "CS-101",
             section = 1,
-            year = 2024,
-            semester = "Fall",
             startDate = LocalDateTime.of(2024, 9, 1, 0, 0),
             endDate = LocalDateTime.of(2024, 12, 15, 0, 0),
             problemGitRepo = ""
         )
         course.students.add("student1@test.edu")
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-101", 2024, "Fall", 1) } returns course
+        every { courseRepository.findByCode("CS-101") } returns course
 
         // When
-        val results = courseService.findCourse("CS-101", 2024, "Fall", "1")
+        val results = courseService.findCourse("CS-101")
 
         // Then
         Assertions.assertTrue(results.any { it.contains("CS-101") })
@@ -197,10 +183,10 @@ class CourseServiceTest {
     @Test
     fun `findCourse should return error when not found`() {
         // Given
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-999", 2024, "Fall", 1) } returns null
+        every { courseRepository.findByCode("CS-999") } returns null
 
         // When
-        val results = courseService.findCourse("CS-999", 2024, "Fall", "1")
+        val results = courseService.findCourse("CS-999")
 
         // Then
         Assertions.assertTrue(results.first().startsWith("ERROR:"))
@@ -209,8 +195,8 @@ class CourseServiceTest {
     @Test
     fun `findStudent should return courses when student is enrolled`() {
         // Given
-        val course1 = Course(code = "CS-101", section = 1, year = 2024, semester = "Fall")
-        val course2 = Course(code = "CS-102", section = 1, year = 2024, semester = "Fall")
+        val course1 = Course(code = "CS-101", section = 1)
+        val course2 = Course(code = "CS-102", section = 1)
         every { courseRepository.findByStudentEmail("student@test.edu") } returns listOf(course1, course2)
 
         // When
@@ -239,19 +225,17 @@ class CourseServiceTest {
         val course = Course(
             code = "CS-101",
             section = 1,
-            year = 2024,
-            semester = "Fall",
             endDate = LocalDateTime.of(2020, 12, 15, 0, 0) // Past date
         )
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-101", 2024, "Fall", 1) } returns course
+        every { courseRepository.findByCode("CS-101") } returns course
         every { courseRepository.delete(any()) } just runs
         every { loginSessionRepository.deleteByCourseId(any()) } just runs
 
         // When
-        val results = courseService.removeCourse("CS-101", 2024, "Fall", "1")
+        val result = courseService.removeCourse("CS-101")
 
         // Then
-        Assertions.assertTrue(results.any { it.startsWith("Deleted") })
+        Assertions.assertTrue(result.startsWith("Deleted"), result)
         verify { courseRepository.delete(course) }
         verify { loginSessionRepository.deleteByCourseId(course.id) }
     }
@@ -262,17 +246,15 @@ class CourseServiceTest {
         val course = Course(
             code = "CS-101",
             section = 1,
-            year = 2024,
-            semester = "Fall",
             endDate = LocalDateTime.of(2099, 12, 15, 0, 0) // Future date
         )
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-101", 2024, "Fall", 1) } returns course
+        every { courseRepository.findByCode("CS-101") } returns course
 
         // When
-        val results = courseService.removeCourse("CS-101", 2024, "Fall", "1")
+        val result = courseService.removeCourse("CS-101")
 
         // Then
-        Assertions.assertTrue(results.any { it.contains("Cannot delete") })
+        Assertions.assertTrue(result.contains("Cannot delete"), result)
         verify(exactly = 0) { courseRepository.delete(any()) }
     }
 
@@ -284,45 +266,26 @@ class CourseServiceTest {
         val course = Course(
             code = "CS-101",
             section = 1,
-            year = 2024,
-            semester = "Fall",
             endDate = LocalDateTime.of(2020, 12, 15, 0, 0)
         )
         // No students added to course
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-101", 2024, "Fall", 1) } returns course
+        every { courseRepository.findByCode("CS-101") } returns course
         every { courseRepository.delete(any()) } just runs
         every { loginSessionRepository.deleteByCourseId(any()) } just runs
 
-        val results = courseService.removeCourse("CS-101", 2024, "Fall", "1")
+        val result = courseService.removeCourse("CS-101")
 
-        Assertions.assertTrue(results.any { it.startsWith("Deleted") })
+        Assertions.assertTrue(result.startsWith("Deleted"), result)
         verify { loginSessionRepository.deleteByCourseId(course.id) }
-    }
-
-    @Test
-    fun `removeCourse with section=all should delete all matching past courses`() {
-        val course1 = Course(code = "CS-101", section = 1, year = 2024, semester = "Fall",
-            endDate = LocalDateTime.of(2020, 12, 15, 0, 0))
-        val course2 = Course(code = "CS-101", section = 2, year = 2024, semester = "Fall",
-            endDate = LocalDateTime.of(2020, 12, 15, 0, 0))
-        every { courseRepository.findByCodeAndYearAndSemester("CS-101", 2024, "Fall") } returns listOf(course1, course2)
-        every { courseRepository.delete(any()) } just runs
-        every { loginSessionRepository.deleteByCourseId(any()) } just runs
-
-        val results = courseService.removeCourse("CS-101", 2024, "Fall", "all")
-
-        Assertions.assertEquals(2, results.filter { it.startsWith("Deleted") }.size)
-        verify { loginSessionRepository.deleteByCourseId(course1.id) }
-        verify { loginSessionRepository.deleteByCourseId(course2.id) }
     }
 
     // ==================== TAs ====================
 
     /** A section may have several TAs, so addTA adds and removeTA names the one to drop. */
     private fun taCourse(vararg tas: String): Course {
-        val course = Course(code = "CS-101", section = 1, year = 2024, semester = "Fall",
+        val course = Course(code = "CS-101", section = 1,
             taEmails = tas.toMutableSet())
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-101", 2024, "Fall", 1) } returns course
+        every { courseRepository.findByCode("CS-101") } returns course
         every { courseRepository.save(any()) } answers { firstArg() }
         return course
     }
@@ -331,7 +294,7 @@ class CourseServiceTest {
     fun `addTA keeps the TAs already assigned`() {
         val course = taCourse("first@test.edu")
 
-        val result = courseService.addTA("CS-101", 2024, "Fall", 1, "second@test.edu")
+        val result = courseService.addTA("CS-101", "second@test.edu")
 
         Assertions.assertTrue(result.startsWith("Added"), result)
         Assertions.assertEquals(setOf("first@test.edu", "second@test.edu"), course.taEmails)
@@ -341,7 +304,7 @@ class CourseServiceTest {
     fun `addTA refuses a duplicate regardless of case`() {
         val course = taCourse("First@Test.edu")
 
-        val result = courseService.addTA("CS-101", 2024, "Fall", 1, "first@test.edu")
+        val result = courseService.addTA("CS-101", "first@test.edu")
 
         Assertions.assertTrue(result.contains("already assigned"), result)
         Assertions.assertEquals(1, course.taEmails.size)
@@ -351,7 +314,7 @@ class CourseServiceTest {
     fun `removeTA drops only the named TA`() {
         val course = taCourse("first@test.edu", "second@test.edu")
 
-        val result = courseService.removeTA("CS-101", 2024, "Fall", 1, "first@test.edu")
+        val result = courseService.removeTA("CS-101", "first@test.edu")
 
         Assertions.assertTrue(result.startsWith("Removed"), result)
         Assertions.assertEquals(setOf("second@test.edu"), course.taEmails)
@@ -361,7 +324,7 @@ class CourseServiceTest {
     fun `removeTA matches case-insensitively`() {
         val course = taCourse("First@Test.edu")
 
-        courseService.removeTA("CS-101", 2024, "Fall", 1, "first@test.edu")
+        courseService.removeTA("CS-101", "first@test.edu")
 
         Assertions.assertTrue(course.taEmails.isEmpty(), "stored casing must not keep a TA assigned")
     }
@@ -370,7 +333,7 @@ class CourseServiceTest {
     fun `removeTA reports an email that is not a TA`() {
         val course = taCourse("first@test.edu")
 
-        val result = courseService.removeTA("CS-101", 2024, "Fall", 1, "nobody@test.edu")
+        val result = courseService.removeTA("CS-101", "nobody@test.edu")
 
         Assertions.assertTrue(result.contains("not assigned"), result)
         Assertions.assertEquals(1, course.taEmails.size)
@@ -378,8 +341,8 @@ class CourseServiceTest {
 
     // ==================== course.yml sync ====================
 
-    private fun pastCourse(section: Int = 1, repo: String = "/repos/students") = Course(
-        code = "CS-101", section = section, year = 2024, semester = "Fall",
+    private fun pastCourse(code: String = "CS-101", section: Int = 1, repo: String = "/repos/students") = Course(
+        code = code, section = section,
         studentGitRepo = repo,
         endDate = LocalDateTime.of(2020, 12, 15, 0, 0)
     )
@@ -387,21 +350,21 @@ class CourseServiceTest {
     @Test
     fun `adding a student requests a course-yml sync`() {
         val course = pastCourse()
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-101", 2024, "Fall", 1) } returns course
+        every { courseRepository.findByCode("CS-101") } returns course
 
-        courseService.addStudentToCourse("CS-101", 2024, "Fall", 1, "new@test.edu")
+        courseService.addStudentToCourse("CS-101", "new@test.edu")
 
         verify(exactly = 1) { courseYamlSync.requestSync(course) }
     }
 
     @Test
     fun `a course that does not exist requests no sync`() {
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection(any(), any(), any(), any()) } returns null
+        every { courseRepository.findByCode(any()) } returns null
 
-        courseService.addStudentToCourse("CS-101", 2024, "Fall", 1, "new@test.edu")
-        courseService.removeStudentFromCourse("CS-101", 2024, "Fall", 1, "new@test.edu")
-        courseService.addTA("CS-101", 2024, "Fall", 1, "ta@test.edu")
-        courseService.removeTA("CS-101", 2024, "Fall", 1, "ta@test.edu")
+        courseService.addStudentToCourse("CS-101", "new@test.edu")
+        courseService.removeStudentFromCourse("CS-101", "new@test.edu")
+        courseService.addTA("CS-101", "ta@test.edu")
+        courseService.removeTA("CS-101", "ta@test.edu")
 
         verify(exactly = 0) { courseYamlSync.requestSync(any<Course>()) }
     }
@@ -409,47 +372,54 @@ class CourseServiceTest {
     @Test
     fun `deleting a course requests a sync carrying the repo path it had before the delete`() {
         val course = pastCourse()
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-101", 2024, "Fall", 1) } returns course
+        every { courseRepository.findByCode("CS-101") } returns course
         every { courseRepository.delete(any()) } just runs
         every { loginSessionRepository.deleteByCourseId(any()) } just runs
 
-        courseService.removeCourse("CS-101", 2024, "Fall", "1")
+        courseService.removeCourse("CS-101")
 
         verify(exactly = 1) {
-            courseYamlSync.requestSync(CourseYamlTarget("CS-101", 2024, "Fall", "/repos/students"))
+            courseYamlSync.requestSync(CourseYamlTarget("/repos/students"))
         }
     }
 
     @Test
-    fun `changeEndDate with section=all updates every section`() {
-        val one = pastCourse(1)
-        val two = pastCourse(2)
-        every { courseRepository.findByCodeAndYearAndSemester("CS-101", 2024, "Fall") } returns listOf(one, two)
+    fun `changeEndDate updates the course and requests a sync`() {
+        val course = pastCourse()
+        every { courseRepository.findByCode("CS-101") } returns course
 
-        val results = courseService.changeEndDate("CS-101", 2024, "Fall", "all", LocalDateTime.of(2024, 12, 20, 0, 0))
+        val result = courseService.changeEndDate("CS-101", LocalDateTime.of(2024, 12, 20, 0, 0))
 
-        Assertions.assertEquals(2, results.size)
-        verify(exactly = 1) { courseYamlSync.requestSync(one) }
-        verify(exactly = 1) { courseYamlSync.requestSync(two) }
+        Assertions.assertTrue(result.startsWith("Updated end date for CS-101"), result)
+        Assertions.assertEquals(LocalDateTime.of(2024, 12, 20, 0, 0), course.endDate)
+        verify(exactly = 1) { courseYamlSync.requestSync(course) }
+    }
+
+    @Test
+    fun `changeEndDate reports a course that does not exist`() {
+        every { courseRepository.findByCode("CS-999") } returns null
+
+        val result = courseService.changeEndDate("CS-999", LocalDateTime.of(2024, 12, 20, 0, 0))
+
+        Assertions.assertTrue(result.startsWith("ERROR: Course not found: CS-999"), result)
     }
 
     @Test
     fun `applyCourseFile creates a missing section and updates an existing one`() {
-        val existing = pastCourse(section = 2)
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-101", 2024, "Fall", 1) } returns null
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-101", 2024, "Fall", 2) } returns existing
+        val existing = pastCourse(code = "CS-101-S2", section = 2)
+        every { courseRepository.findByCode("CS-101-S1") } returns null
+        every { courseRepository.findByCode("CS-101-S2") } returns existing
         every { courseRepository.findById(existing.id) } returns java.util.Optional.of(existing)
         every { courseRepository.save(any()) } answers { firstArg() }
 
         val results = courseService.applyCourseFile(
             CourseInput(
-                code = "CS-101", year = 2024, semester = "Fall",
                 startDate = java.time.LocalDate.of(2024, 8, 19),
                 endDate = java.time.LocalDate.of(2024, 12, 15),
                 studentGitRepo = "/repos/students", problemGitRepo = "/repos/problems", language = "Java",
                 sections = listOf(
-                    SectionInput(number = 1, students = listOf("one@test.edu")),
-                    SectionInput(number = 2, students = listOf("two@test.edu")),
+                    SectionInput(code = "CS-101-S1", number = 1, students = listOf("one@test.edu")),
+                    SectionInput(code = "CS-101-S2", number = 2, students = listOf("two@test.edu")),
                 )
             )
         )
@@ -460,18 +430,18 @@ class CourseServiceTest {
 
     @Test
     fun `applyCourseFile gives a problem with no language of its own the course default`() {
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection(any(), any(), any(), any()) } returns null
+        every { courseRepository.findByCode(any()) } returns null
         val saved = slot<Course>()
         every { courseRepository.save(capture(saved)) } answers { firstArg() }
 
         courseService.applyCourseFile(
             CourseInput(
-                code = "CS-101", year = 2024, semester = "Fall",
                 startDate = java.time.LocalDate.of(2024, 8, 19),
                 endDate = java.time.LocalDate.of(2024, 12, 15),
                 language = "Java",
                 sections = listOf(
                     SectionInput(
+                        code = "CS-101",
                         number = 1,
                         labs = listOf(
                             LabInput(
@@ -496,13 +466,12 @@ class CourseServiceTest {
         val existing = pastCourse()
         existing.students.addAll(listOf("kept@test.edu", "dropped@test.edu"))
         existing.taEmails.addAll(listOf("ta.kept@test.edu", "ta.dropped@test.edu"))
-        every { courseRepository.findByCodeAndYearAndSemesterAndSection("CS-101", 2024, "Fall", 1) } returns existing
+        every { courseRepository.findByCode("CS-101") } returns existing
         every { courseRepository.findById(existing.id) } returns java.util.Optional.of(existing)
         fun file(students: List<String>, tas: List<String>) = CourseInput(
-            code = "CS-101", year = 2024, semester = "Fall",
             startDate = java.time.LocalDate.of(2024, 8, 19),
             endDate = java.time.LocalDate.of(2024, 12, 15),
-            sections = listOf(SectionInput(number = 1, tas = tas, students = students))
+            sections = listOf(SectionInput(code = "CS-101", number = 1, tas = tas, students = students))
         )
 
         // A stale file: one student and one TA gone. The kept TA differs only in case and must not count as removed.
@@ -516,5 +485,96 @@ class CourseServiceTest {
         // Re-importing the same roster removes nobody.
         val again = courseService.applyCourseFile(file(listOf("kept@test.edu"), listOf("TA.KEPT@test.edu")))
         Assertions.assertTrue(again.none { it.contains("Removed") }, again.toString())
+    }
+
+    // ==================== course.yml checks ====================
+
+    private fun courseFile(vararg sections: SectionInput, repo: String = "/repos/students") = CourseInput(
+        startDate = java.time.LocalDate.of(2024, 8, 19),
+        endDate = java.time.LocalDate.of(2024, 12, 15),
+        studentGitRepo = repo,
+        sections = sections.toList(),
+    )
+
+    @Test
+    fun `applyCourseFile puts two codes sharing a repo in one file, each with its own section folder`() {
+        every { courseRepository.findByCode(any()) } returns null
+        val saved = mutableListOf<Course>()
+        every { courseRepository.save(capture(saved)) } answers { firstArg() }
+
+        val results = courseService.applyCourseFile(
+            courseFile(
+                SectionInput(code = "CS30-F26-S1", number = 1),
+                SectionInput(code = "CS30-F26-S2", number = 2),
+            )
+        )
+
+        Assertions.assertTrue(results.none { it.startsWith("ERROR") }, results.toString())
+        Assertions.assertEquals(
+            listOf("CS30-F26-S1" to 1, "CS30-F26-S2" to 2),
+            saved.map { it.code to it.section }
+        )
+        Assertions.assertTrue(saved.all { it.studentGitRepo == "/repos/students" })
+    }
+
+    @Test
+    fun `applyCourseFile refuses a code listed twice and changes nothing`() {
+        every { courseRepository.findByCode(any()) } returns null
+        val results = courseService.applyCourseFile(
+            courseFile(
+                SectionInput(code = "CS30-F26-S1", number = 1),
+                SectionInput(code = "CS30-F26-S1", number = 2),
+            )
+        )
+
+        Assertions.assertEquals(listOf("ERROR: code CS30-F26-S1 is listed more than once"), results)
+        verify(exactly = 0) { courseRepository.save(any()) }
+    }
+
+    @Test
+    fun `applyCourseFile refuses a section without a code`() {
+        every { courseRepository.findByCode(any()) } returns null
+        val results = courseService.applyCourseFile(courseFile(SectionInput(code = " ", number = 1)))
+
+        Assertions.assertEquals(listOf("ERROR: every section needs a code"), results)
+        verify(exactly = 0) { courseRepository.save(any()) }
+    }
+
+    @Test
+    fun `applyCourseFile refuses a section number another course in the repo already uses`() {
+        every { courseRepository.findByCode(any()) } returns null
+        every { courseRepository.findByStudentGitRepo("/repos/students") } returns
+            listOf(pastCourse(code = "CS30-F26-S1", section = 1))
+
+        val results = courseService.applyCourseFile(courseFile(SectionInput(code = "CS30-F26-S9", number = 1)))
+
+        Assertions.assertEquals(
+            listOf("ERROR: section number 1 of CS30-F26-S9 is already used by CS30-F26-S1 in /repos/students"),
+            results
+        )
+        verify(exactly = 0) { courseRepository.save(any()) }
+    }
+
+    @Test
+    fun `applyCourseFile refuses changing the section number of an existing code`() {
+        every { courseRepository.findByCode("CS30-F26-S1") } returns pastCourse(code = "CS30-F26-S1", section = 1)
+
+        val results = courseService.applyCourseFile(courseFile(SectionInput(code = "CS30-F26-S1", number = 2)))
+
+        Assertions.assertTrue(results.single().startsWith("ERROR: CS30-F26-S1 is section 1"), results.toString())
+        verify(exactly = 0) { courseRepository.save(any()) }
+    }
+
+    @Test
+    fun `applyCourseFile moving a code to another repo rewrites the old repo's file too`() {
+        val existing = pastCourse(code = "CS30-F26-S1", section = 1, repo = "/repos/old")
+        every { courseRepository.findByCode("CS30-F26-S1") } returns existing
+        every { courseRepository.findById(existing.id) } returns java.util.Optional.of(existing)
+
+        courseService.applyCourseFile(courseFile(SectionInput(code = "CS30-F26-S1", number = 1), repo = "/repos/new"))
+
+        verify(exactly = 1) { courseYamlSync.requestSync(CourseYamlTarget("/repos/old")) }
+        verify(exactly = 1) { courseYamlSync.requestSync(existing) }
+        Assertions.assertEquals("/repos/new", existing.studentGitRepo)
     }
 }

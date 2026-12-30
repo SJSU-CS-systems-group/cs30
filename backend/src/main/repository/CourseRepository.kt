@@ -11,8 +11,10 @@ import java.time.ZoneOffset
 
 @Repository
 interface CourseRepository : JpaRepository<Course, String> {
-    fun findByCodeAndYearAndSemester(code: String, year: Int, semester: String): List<Course>
-    fun findByCodeAndYearAndSemesterAndSection(code: String, year: Int, semester: String, section: Int): Course?
+    fun findByCode(code: String): Course?
+
+    /** Every course whose students' work lives in [studentGitRepo]: the courses its course.yml lists. */
+    fun findByStudentGitRepo(studentGitRepo: String): List<Course>
 
     /** Courses that haven't ended yet (ongoing or not yet started) — suggested alternatives when a course lookup misses. */
     fun findByEndDateAfter(now: LocalDateTime): List<Course>

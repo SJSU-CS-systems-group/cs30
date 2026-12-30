@@ -7,7 +7,8 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 /**
- * The `course.yml` document: one file per course, covering every section.
+ * The `course.yml` document: one file per student repo, listing every course (section) whose
+ * students' work is stored there. Each section is identified by its own `code`.
  *
  * These classes are both the parse model (`addcourse --course-file`) and the emit model
  * (CourseYamlService), so a file written from the database re-imports to the same database. Keep
@@ -35,9 +36,12 @@ data class LabInput(
     val problems: List<ProblemInput> = emptyList()
 )
 
-@JsonPropertyOrder("number", "tas", "students", "labs")
+@JsonPropertyOrder("code", "number", "tas", "students", "labs")
 @JsonInclude(JsonInclude.Include.NON_NULL)
 data class SectionInput(
+    /** The section's unique identifier across the server, e.g. CS30-F26-S1. */
+    val code: String,
+    /** Names the section's folder (section_N) in the student repo. */
     val number: Int,
     // `tas` is the current form. `ta` is the single-TA form these files used before a section could
     // have several, still read so existing course files load unchanged; both are merged. Only `tas`
@@ -54,13 +58,9 @@ data class SectionInput(
 }
 
 @JsonPropertyOrder(
-    "code", "year", "semester", "startDate", "endDate",
-    "studentGitRepo", "problemGitRepo", "language", "sections"
+    "startDate", "endDate", "studentGitRepo", "problemGitRepo", "language", "sections"
 )
 data class CourseInput(
-    val code: String,
-    val year: Int,
-    val semester: String,
     @JsonFormat(pattern = "yyyy-MM-dd")
     val startDate: LocalDate,
     @JsonFormat(pattern = "yyyy-MM-dd")

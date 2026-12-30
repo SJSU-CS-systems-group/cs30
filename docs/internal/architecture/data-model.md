@@ -25,10 +25,8 @@ erDiagram
 
   courses {
     string id PK
-    string code
+    string code UK
     int section
-    int course_year
-    string semester
     datetime startDate
     datetime endDate
     string language

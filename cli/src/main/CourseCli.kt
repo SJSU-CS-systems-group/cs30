@@ -1,11 +1,11 @@
 package com.cs30.cli
 
 import com.cs30.server.dto.CourseInput
+import com.cs30.server.repository.CourseRepository
 import com.cs30.server.service.AppTimeZoneService
 import com.cs30.server.service.CourseService
 import com.cs30.server.service.CourseYamlService
 import com.cs30.server.service.GitService
-import com.fasterxml.jackson.module.kotlin.readValue
 import org.springframework.stereotype.Component
 import picocli.CommandLine.Command
 import picocli.CommandLine.Option
@@ -40,7 +40,7 @@ class AddCourse(
 
         // The same mapper that writes course.yml, so an exported file parses back in.
         val courseInput: CourseInput = try {
-            courseYamlService.mapper.readValue(file)
+            courseYamlService.parse(file)
         } catch (e: Exception) {
             cli.err("ERROR: Error parsing file: ${e.message}")
             return 1
@@ -63,9 +63,9 @@ class AddCourse(
             return 1
         }
 
-        courseService.applyCourseFile(courseInput).forEach { cli.out(it) }
-
-        return 0
+        val results = courseService.applyCourseFile(courseInput)
+        results.forEach { if (it.startsWith("ERROR")) cli.err(it) else cli.out(it) }
+        return if (results.any { it.startsWith("ERROR") }) 1 else 0
     }
 }
 
@@ -80,30 +80,21 @@ class AddStudent(
     private val courseService: CourseService
 ) : BaseCommand(), Callable<Int> {
 
-    @Option(names = ["--course-code"], description = ["Course code"], required = true)
+    @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var code: String = ""
-
-    @Option(names = ["--year"], description = ["Course year"], required = true)
-    var year: Int = 0
-
-    @Option(names = ["--semester"], description = ["Course semester"], required = true)
-    var semester: String = ""
-
-    @Option(names = ["--section"], description = ["Course section"], required = true)
-    var section: Int = 0
 
     @Option(names = ["--email"], description = ["Student email"], required = true)
     var email: String = ""
 
     override fun call(): Int {
-        val result = courseService.addStudentToCourse(code, year, semester, section, email)
+        val result = courseService.addStudentToCourse(code, email)
         if (result.startsWith("Added")) cli.out(result) else cli.err(result)
         return if (result.startsWith("Added")) 0 else 1
     }
 }
 
 /**
- * Changes the end date of an existing section or all sections of a course.
+ * Changes the end date of an existing course.
  */
 @Command(name = "changeenddate", description = ["Changes end date of a course"])
 @Component
@@ -113,17 +104,8 @@ class ChangeEndDate(
     private val courseService: CourseService,
 ) : BaseCommand(), Callable<Int> {
 
-    @Option(names = ["--course-code"], description = ["Course code (Ex: CS30)"], required = true)
+    @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var code: String = ""
-
-    @Option(names = ["--year"], description = ["Course year"], required = true)
-    var year: Int = 0
-
-    @Option(names = ["--semester"], description = ["Course semester"], required = true)
-    var semester: String = ""
-
-    @Option(names = ["--section"], description = ["Section number, or all"], required = true)
-    var section: String = ""
 
     @Option(names = ["--end-date"], description = ["New end date (yyyy-MM-dd)"], required = true)
     var endDate: String = ""
@@ -136,14 +118,14 @@ class ChangeEndDate(
             return 1
         }
 
-        val results = courseService.changeEndDate(code, year, semester, section, newEndDate)
-        results.forEach { if (it.startsWith("ERROR")) cli.err(it) else cli.out(it) }
-        return if (results.any { it.startsWith("ERROR") }) 1 else 0
+        val result = courseService.changeEndDate(code, newEndDate)
+        if (result.startsWith("ERROR")) cli.err(result) else cli.out(result)
+        return if (result.startsWith("ERROR")) 1 else 0
     }
 }
 
 /**
- * Removes a course by code and section only if past the end date.
+ * Removes a course by code, only once it has ended.
  */
 @Command(name = "removecourse", description = ["Removes a course"])
 @Component
@@ -152,24 +134,13 @@ class RemoveCourse(
     private val courseService: CourseService
 ) : BaseCommand(), Callable<Int> {
 
-    @Option(names = ["--course-code"], description = ["Course code (Ex: CS30)"], required = true)
+    @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var code: String = ""
 
-    @Option(names = ["--year"], description = ["Course year"], required = true)
-    var year: Int = 0
-
-    @Option(names = ["--semester"], description = ["Course semester"], required = true)
-    var semester: String = ""
-
-    @Option(names = ["--section"], description = ["Section number, or all"], required = true)
-    var section: String = ""
-
     override fun call(): Int {
-        val results = courseService.removeCourse(code, year, semester, section)
-        results.forEach {
-            if (it.startsWith("Deleted")) cli.out(it) else cli.err(it)
-        }
-        return if (results.any { it.startsWith("Deleted") }) 0 else 1
+        val result = courseService.removeCourse(code)
+        if (result.startsWith("Deleted")) cli.out(result) else cli.err(result)
+        return if (result.startsWith("Deleted")) 0 else 1
     }
 }
 
@@ -183,23 +154,14 @@ class RemoveStudent(
     private val courseService: CourseService
 ) : BaseCommand(), Callable<Int> {
 
-    @Option(names = ["--course-code"], description = ["Course code"], required = true)
+    @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var code: String = ""
-
-    @Option(names = ["--year"], description = ["Course year"], required = true)
-    var year: Int = 0
-
-    @Option(names = ["--semester"], description = ["Course semester"], required = true)
-    var semester: String = ""
-
-    @Option(names = ["--section"], description = ["Course section"], required = true)
-    var section: Int = 0
 
     @Option(names = ["--email"], description = ["Student email"], required = true)
     var email: String = ""
 
     override fun call(): Int {
-        val result = courseService.removeStudentFromCourse(code, year, semester, section, email)
+        val result = courseService.removeStudentFromCourse(code, email)
         if (result.startsWith("Removed")) cli.out(result) else cli.err(result)
         return if (result.startsWith("Removed")) 0 else 1
     }
@@ -212,20 +174,11 @@ class FindCourse(
     private val courseService: CourseService
 ) : BaseCommand(), Callable<Int> {
 
-    @Option(names = ["--course-code"], description = ["Course code"], required = true)
+    @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var code: String = ""
 
-    @Option(names = ["--year"], description = ["Course year"], required = true)
-    var year: Int = 0
-
-    @Option(names = ["--semester"], description = ["Course semester"], required = true)
-    var semester: String = ""
-
-    @Option(names = ["--section"], description = ["Section number, or all"], required = true)
-    var section: String = ""
-
     override fun call(): Int {
-        val results = courseService.findCourse(code, year, semester, section)
+        val results = courseService.findCourse(code)
         results.forEach {
             if (it.startsWith("ERROR:")) cli.err(it) else cli.out(it)
         }
@@ -270,23 +223,14 @@ class AddTA(
     private val courseService: CourseService
 ) : BaseCommand(), Callable<Int> {
 
-    @Option(names = ["--course-code"], description = ["Course code"], required = true)
+    @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var code: String = ""
-
-    @Option(names = ["--year"], description = ["Course year"], required = true)
-    var year: Int = 0
-
-    @Option(names = ["--semester"], description = ["Course semester"], required = true)
-    var semester: String = ""
-
-    @Option(names = ["--section"], description = ["Course section"], required = true)
-    var section: Int = 0
 
     @Option(names = ["--email"], description = ["TA email"], required = true)
     var email: String = ""
 
     override fun call(): Int {
-        val result = courseService.addTA(code, year, semester, section, email)
+        val result = courseService.addTA(code, email)
         if (result.startsWith("Added")) cli.out(result) else cli.err(result)
         return if (result.startsWith("Added")) 0 else 1
     }
@@ -302,23 +246,14 @@ class RemoveTA(
     private val courseService: CourseService
 ) : BaseCommand(), Callable<Int> {
 
-    @Option(names = ["--course-code"], description = ["Course code"], required = true)
+    @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var code: String = ""
-
-    @Option(names = ["--year"], description = ["Course year"], required = true)
-    var year: Int = 0
-
-    @Option(names = ["--semester"], description = ["Course semester"], required = true)
-    var semester: String = ""
-
-    @Option(names = ["--section"], description = ["Course section"], required = true)
-    var section: Int = 0
 
     @Option(names = ["--email"], description = ["TA email to remove"], required = true)
     var email: String = ""
 
     override fun call(): Int {
-        val result = courseService.removeTA(code, year, semester, section, email)
+        val result = courseService.removeTA(code, email)
         if (result.startsWith("Removed")) cli.out(result) else cli.err(result)
         return if (result.startsWith("Removed")) 0 else 1
     }
@@ -333,26 +268,23 @@ class RemoveTA(
 @org.springframework.context.annotation.Scope("prototype")
 class ExportCourse(
     private val courseYamlService: CourseYamlService,
+    private val courseRepository: CourseRepository,
 ) : BaseCommand(), Callable<Int> {
 
-    @Option(names = ["--course-code"], description = ["Course code"], required = true)
+    @Option(names = ["--course-code"], description = ["Course code, e.g. CS30-F26-S1"], required = true)
     var code: String = ""
-
-    @Option(names = ["--year"], description = ["Course year"], required = true)
-    var year: Int = 0
-
-    @Option(names = ["--semester"], description = ["Course semester"], required = true)
-    var semester: String = ""
 
     @Option(names = ["--output"], description = ["Output file path (default: print to stdout)"], required = false)
     var outputFile: String = ""
 
     override fun call(): Int {
-        val sections = courseYamlService.findSections(code, year, semester)
-        if (sections.isEmpty()) {
-            cli.err("No course found for $code $semester $year")
+        // The file covers every course stored in the same student repo, as the sync writes it.
+        val course = courseRepository.findByCode(code)
+        if (course == null) {
+            cli.err("No course found for $code")
             return 1
         }
+        val sections = courseYamlService.findCoursesInRepo(course.studentGitRepo)
         val yaml = courseYamlService.render(sections)
         if (outputFile.isBlank()) {
             cli.out(yaml)
