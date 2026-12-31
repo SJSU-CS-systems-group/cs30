@@ -118,6 +118,20 @@ Until it runs, every existing course has no TAs. The TA dashboard refuses them, 
 windows, and a TA who is also enrolled is synced to Canvas as a student. The old column is never dropped, so the step
 still works if it is run late.
 
+### Upgrading to one code per course (#273)
+
+#273 made each section's `code` its unique identifier and dropped `course_year` and `semester`. Hibernate's
+`ddl-auto=update` adds but never drops, so on a database from before #273, once every course has a unique code:
+
+```bash
+sudo -u postgres psql cs30db -c "
+  ALTER TABLE courses DROP COLUMN IF EXISTS course_year;
+  ALTER TABLE courses DROP COLUMN IF EXISTS semester;
+  ALTER TABLE courses ADD CONSTRAINT uk_courses_code UNIQUE (code);"
+```
+
+The service must run the new jar first: an old jar started afterwards adds the columns back.
+
 ### course.yml
 
 `<studentGitRepo>/course.yml` is regenerated from the database and committed after every course,
@@ -126,9 +140,7 @@ roster, TA, lab or problem change. It can still go stale when:
 - the database is changed directly (psql, a restore, the TA backfill above);
 - the file is edited or reset by hand;
 - the write fails, e.g. a file in the repo is owned by another user (look for `[course-yaml-sync]` at ERROR);
-- two courses share one `studentGitRepo`, or a course has duplicate section rows;
 - a course's `studentGitRepo` changes (the old repo keeps its file);
-- the CLI and the server change the same course at the same moment;
 - the sync is disabled (`cs30.course-sync.enabled=false`).
 
 Pressing "health check" on any lab of the course in the TA dashboard regenerates a stale file.

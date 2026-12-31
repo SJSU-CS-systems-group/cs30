@@ -29,7 +29,7 @@ class CourseService(
         return "\nCurrent/future courses:\n" + upcoming.joinToString("\n") { "  - ${it.describe()}" }
     }
 
-    private fun courseNotFound(code: String): String = "Course not found: $code${currentOrFutureCoursesSuffix()}"
+    private fun courseNotFound(code: String) = CourseChange.NotFound("Course not found: $code${currentOrFutureCoursesSuffix()}")
 
     @Transactional
     open fun createCourseWithStudents(
@@ -179,34 +179,34 @@ class CourseService(
     }
 
     @Transactional
-    open fun addStudentToCourse(code: String, email: String): String {
+    open fun addStudentToCourse(code: String, email: String): CourseChange {
         val course = courseRepository.findByCode(code) ?: return courseNotFound(code)
         if (course.students.contains(email)) {
-            return "Student $email is already enrolled in $code"
+            return CourseChange.Unchanged("Student $email is already enrolled in $code")
         }
         course.students.add(email)
         courseRepository.save(course)
         courseYamlSync.requestSync(course)
-        return "Added student $email to course $code"
+        return CourseChange.Changed("Added student $email to course $code")
     }
 
     @Transactional
-    open fun removeStudentFromCourse(code: String, email: String): String {
+    open fun removeStudentFromCourse(code: String, email: String): CourseChange {
         val course = courseRepository.findByCode(code) ?: return courseNotFound(code)
         if (!course.students.contains(email)) {
-            return "Student $email is not enrolled in $code"
+            return CourseChange.Unchanged("Student $email is not enrolled in $code")
         }
         course.students.remove(email)
         courseRepository.save(course)
         courseYamlSync.requestSync(course)
-        return "Removed student $email from course $code"
+        return CourseChange.Changed("Removed student $email from course $code")
     }
 
     @Transactional
-    open fun removeCourse(code: String): String {
+    open fun removeCourse(code: String): CourseChange {
         val course = courseRepository.findByCode(code) ?: return courseNotFound(code)
         if (course.endDate.isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
-            return "Cannot delete course $code because it has not ended yet"
+            return CourseChange.Refused("Cannot delete course $code because it has not ended yet")
         }
         // The path has to be read before the delete: afterwards there is no row to read it from.
         val target = CourseYamlTarget(course)
@@ -214,43 +214,7 @@ class CourseService(
         courseRepository.delete(course)
         courseYamlSync.requestSync(target)
         log.info("Cleared login sessions for course {}", course.id)
-        return "Deleted course $code"
-    }
-
-    @Transactional
-    open fun findCourse(code: String): List<String> {
-        val course = courseRepository.findByCode(code) ?: return listOf("ERROR: ${courseNotFound(code)}")
-        val results = mutableListOf<String>()
-        results.add("Course: ${course.code} (Section ${course.section})")
-        results.add("  Start Date: ${course.startDate.toLocalDate()}")
-        results.add("  End Date: ${course.endDate.toLocalDate()}")
-        results.add("  Problem Git Repository: ${course.problemGitRepo}")
-        results.add("  Student Git Repository: ${course.studentGitRepo}")
-        results.add("  TAs: ${course.taEmails.sorted().joinToString(", ").ifEmpty { "(none)" }}")
-        results.add("  Labs: ${course.labs.size}")
-        for (lab in course.labs) {
-            results.add("    - Lab ${lab.labNumber}: ${lab.startDateTime} to ${lab.endDateTime}")
-        }
-        results.add("  Students enrolled: ${course.students.size}")
-        for (email in course.students) {
-            results.add("    - $email")
-        }
-        return results
-    }
-
-    @Transactional
-    open fun findStudent(email: String): List<String> {
-        val courses = courseRepository.findByStudentEmail(email)
-        if (courses.isEmpty()) {
-            return listOf("ERROR: No courses found for student: $email")
-        }
-        val results = mutableListOf<String>()
-        results.add("Student: $email")
-        results.add("Enrolled in ${courses.size} course(s):")
-        for (course in courses) {
-            results.add("  - ${course.code} (Section ${course.section})")
-        }
-        return results
+        return CourseChange.Changed("Deleted course $code")
     }
 
     /**
@@ -260,9 +224,9 @@ class CourseService(
      * Checked before anything is written, so a bad file changes nothing: see [courseFileErrors].
      */
     @Transactional
-    open fun applyCourseFile(input: CourseInput): List<String> {
+    open fun applyCourseFile(input: CourseInput): CourseChange {
         val errors = courseFileErrors(input)
-        if (errors.isNotEmpty()) return errors.map { "ERROR: $it" }
+        if (errors.isNotEmpty()) return CourseChange.Refused(errors)
 
         val results = mutableListOf<String>()
         val startDate = appTimeZoneService.toUtc(input.startDate.atStartOfDay())
@@ -316,7 +280,7 @@ class CourseService(
                 )
             }
         }
-        return results
+        return CourseChange.Changed(results)
     }
 
     /**
@@ -359,43 +323,44 @@ class CourseService(
     }
 
     @Transactional
-    open fun changeEndDate(code: String, newEndDate: LocalDateTime): String {
-        val course = courseRepository.findByCode(code) ?: return "ERROR: ${courseNotFound(code)}"
+    open fun changeEndDate(code: String, newEndDate: LocalDateTime): CourseChange {
+        val course = courseRepository.findByCode(code) ?: return courseNotFound(code)
+        val shown = appTimeZoneService.toAppZone(newEndDate).toLocalDate()
+        if (course.endDate == newEndDate) return CourseChange.Unchanged("The end date of $code is already $shown")
         course.endDate = newEndDate
         courseRepository.save(course)
         courseYamlSync.requestSync(course)
-        return "Updated end date for $code to " + appTimeZoneService.toAppZone(newEndDate).toLocalDate()
+        return CourseChange.Changed("Updated end date for $code to $shown")
     }
 
     /** Adds one TA, leaving any already assigned in place. A section may have several. */
     @Transactional
-    open fun addTA(code: String, email: String): String {
+    open fun addTA(code: String, email: String): CourseChange {
         val course = courseRepository.findByCode(code) ?: return courseNotFound(code)
         // Matched case-insensitively so the same person is not added twice under different casing.
         if (course.taEmails.any { it.equals(email, ignoreCase = true) }) {
-            return "TA $email is already assigned to $code"
+            return CourseChange.Unchanged("TA $email is already assigned to $code")
         }
         course.taEmails.add(email)
         courseRepository.save(course)
         courseYamlSync.requestSync(course)
-        return "Added TA $email to course $code"
+        return CourseChange.Changed("Added TA $email to course $code")
     }
 
     @Transactional
-    open fun removeTA(code: String, email: String): String {
+    open fun removeTA(code: String, email: String): CourseChange {
         val course = courseRepository.findByCode(code) ?: return courseNotFound(code)
         val existing = course.taEmails.firstOrNull { it.equals(email, ignoreCase = true) }
-            ?: return "TA $email is not assigned to $code"
+            ?: return CourseChange.Unchanged("TA $email is not assigned to $code")
         course.taEmails.remove(existing)
         courseRepository.save(course)
         courseYamlSync.requestSync(course)
-        return "Removed TA $existing from course $code"
+        return CourseChange.Changed("Removed TA $existing from course $code")
     }
 
     @Transactional
-    open fun addLab(code: String, lab: ScheduledLab): String {
-        val course = courseRepository.findByCode(code)
-            ?: return "ERROR: ${courseNotFound(code)}"
+    open fun addLab(code: String, lab: ScheduledLab): CourseChange {
+        val course = courseRepository.findByCode(code) ?: return courseNotFound(code)
         // Check if lab with this number already exists
         val existingLab = course.labs.find { it.labNumber == lab.labNumber }
         if (existingLab != null) {
@@ -426,13 +391,13 @@ class CourseService(
 
             courseRepository.save(course)
             courseYamlSync.requestSync(course)
-            return "Updated Lab ${lab.labNumber} in $code with ${lab.problems.size} problem(s)"
+            return CourseChange.Changed("Updated Lab ${lab.labNumber} in $code with ${lab.problems.size} problem(s)")
         } else {
             // Add new lab
             course.addLab(lab)
             courseRepository.save(course)
             courseYamlSync.requestSync(course)
-            return "Added Lab ${lab.labNumber} to $code with ${lab.problems.size} problem(s)"
+            return CourseChange.Changed("Added Lab ${lab.labNumber} to $code with ${lab.problems.size} problem(s)")
         }
     }
 }

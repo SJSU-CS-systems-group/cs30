@@ -2,18 +2,12 @@ package cli
 
 import com.cs30.cli.*
 import com.cs30.server.dto.LabHealthReport
+import com.cs30.server.dto.LabRef
 import com.cs30.server.dto.ProblemHealth
 import com.cs30.server.dto.ProblemStatus
+import com.cs30.server.dto.AdminOperationResult
 import com.cs30.server.models.Course
 import com.cs30.server.models.Problem
-import com.cs30.server.models.ScheduledLab
-import com.cs30.server.repository.CourseRepository
-import com.cs30.server.service.AppTimeZoneService
-import com.cs30.server.service.CourseService
-import com.cs30.server.service.CourseYamlService
-import com.cs30.server.service.GitService
-import com.cs30.server.service.LabHealthService
-import com.cs30.server.service.LabService
 import io.mockk.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -27,13 +21,6 @@ import java.time.temporal.ChronoUnit
 
 class CliTest {
 
-    private lateinit var courseService: CourseService
-    private lateinit var courseRepository: CourseRepository
-    private lateinit var gitService: GitService
-    private lateinit var labService: LabService
-    private lateinit var appTimeZoneService: AppTimeZoneService
-    // Real, not a mock: AddCourse parses the course file with this service's mapper.
-    private lateinit var courseYamlService: CourseYamlService
     private lateinit var mockCli: CliOptions
 
     @TempDir
@@ -41,12 +28,6 @@ class CliTest {
 
     @BeforeEach
     fun setUp() {
-        courseService = mockk(relaxed = true)
-        courseRepository = mockk(relaxed = true)
-        gitService = mockk(relaxed = true)
-        labService = mockk(relaxed = true)
-        appTimeZoneService = AppTimeZoneService("America/Los_Angeles")
-        courseYamlService = CourseYamlService(courseRepository, appTimeZoneService)
         mockCli = mockk<CliOptions>(relaxed = true)
         every { mockCli.out(any<String>()) } just runs
         every { mockCli.err(any<String>()) } just runs
@@ -59,719 +40,437 @@ class CliTest {
     // ==================== AddCourse Tests ====================
 
     @Test
-    fun `AddCourse should return 1 when file not found`() {
-        val addCourse = AddCourse(courseService, courseYamlService, gitService)
-        addCourse.filePath = "/nonexistent/path/course.yml"
-        addCourse.cli = mockCli
+    fun `AddCourse should return 1 when file not found, without calling the server`() {
+        val cs30 = mockk<Cs30ApiClient>()
 
-        val result = addCourse.call()
+        val result = AddCourse(cs30).apply { filePath = "/nonexistent/path/course.yml"; cli = mockCli }.call()
 
         assertEquals(1, result)
         verify { mockCli.err("ERROR: File not found: /nonexistent/path/course.yml") }
+        verify(exactly = 0) { cs30.applyCourseFile(any()) }
     }
 
     @Test
-    fun `AddCourse should return 1 when file is invalid YAML`() {
-        val invalidFile = File(tempDir, "invalid.yml")
-        invalidFile.writeText("this is not valid yaml: [")
+    fun `AddCourse sends the file as it is and prints what the server did`() {
+        val yaml = "startDate: \"2024-08-01\"\nsections:\n  - code: CS101\n    number: 1\n"
+        val courseFile = File(tempDir, "course.yml").apply { writeText(yaml) }
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.applyCourseFile(yaml) } returns AdminOperationResult(
+            messages = listOf("Student repository ready: /tmp/students", "Added course: CS101 (Section 1) with 1 students and 0 labs"),
+            changed = true,
+        )
 
-        val addCourse = AddCourse(courseService, courseYamlService, gitService)
-        addCourse.filePath = invalidFile.absolutePath
-        addCourse.cli = mockCli
+        val result = AddCourse(cs30).apply { filePath = courseFile.absolutePath; cli = mockCli }.call()
 
-        val result = addCourse.call()
+        assertEquals(0, result)
+        verify { mockCli.out("Student repository ready: /tmp/students") }
+        verify { mockCli.out("Added course: CS101 (Section 1) with 1 students and 0 labs") }
+    }
+
+    @Test
+    fun `AddCourse prints each reason the server refused the file and exits 1`() {
+        val courseFile = File(tempDir, "course.yml").apply { writeText("sections: []") }
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.applyCourseFile(any()) } returns AdminOperationResult(
+            errors = listOf("every section needs a code", "section number 1 is listed more than once"),
+        )
+
+        val result = AddCourse(cs30).apply { filePath = courseFile.absolutePath; cli = mockCli }.call()
 
         assertEquals(1, result)
-        verify { mockCli.err(match { it.startsWith("ERROR: Error parsing file:") }) }
+        verify { mockCli.err("ERROR: every section needs a code") }
+        verify { mockCli.err("ERROR: section number 1 is listed more than once") }
     }
 
     @Test
-    fun `AddCourse should return 0 and create course when valid YAML`() {
-        val validYaml = """
-            startDate: "2024-08-01"
-            endDate: "2024-12-15"
-            studentGitRepo: /tmp/students
-            problemGitRepo: /tmp/problems
-            language: Java
-            sections:
-              - code: CS101
-                number: 1
-                labs: []
-                students:
-                  - student@test.edu
-        """.trimIndent()
-        val courseFile = File(tempDir, "course.yml")
-        courseFile.writeText(validYaml)
+    fun `AddCourse reports a timeout as safe to re-run`() {
+        val courseFile = File(tempDir, "course.yml").apply { writeText("sections: []") }
+        val cs30 = mockk<Cs30ApiClient>()
+        val message = "apply the course file timed out after 600s; the server may still be finishing it, " +
+            "and it is safe to re-run (request r-1 in the server log)"
+        every { cs30.applyCourseFile(any()) } throws Cs30ApiException(message)
 
-        every { courseService.applyCourseFile(any()) } returns listOf("Added course: CS101 (Section 1) with 1 students and 0 labs")
+        val result = AddCourse(cs30).apply { filePath = courseFile.absolutePath; cli = mockCli }.call()
 
-        val addCourse = AddCourse(courseService, courseYamlService, gitService)
-        addCourse.filePath = courseFile.absolutePath
-        addCourse.cli = mockCli
-
-        val result = addCourse.call()
-
-        assertEquals(0, result)
-        verify { gitService.initGitRepo("/tmp/students") }
-        verify { gitService.initGitRepo("/tmp/problems") }
-        verify { courseService.applyCourseFile(match { it.sections.single().code == "CS101" && it.sections.single().students == listOf("student@test.edu") }) }
+        assertEquals(1, result)
+        verify { mockCli.err("ERROR: $message") }
     }
 
-    @Test
-    fun `AddCourse should update existing course`() {
-        val validYaml = """
-            startDate: "2024-08-01"
-            endDate: "2024-12-15"
-            studentGitRepo: /tmp/students
-            problemGitRepo: /tmp/problems
-            language: Java
-            sections:
-              - code: CS101
-                number: 1
-                labs: []
-                students:
-                  - student@test.edu
-        """.trimIndent()
-        val courseFile = File(tempDir, "course.yml")
-        courseFile.writeText(validYaml)
-
-        every { courseService.applyCourseFile(any()) } returns listOf("Updated course: CS101 (Section 1) with 1 students and 0 labs")
-
-        val addCourse = AddCourse(courseService, courseYamlService, gitService)
-        addCourse.filePath = courseFile.absolutePath
-        addCourse.cli = mockCli
-
-        val result = addCourse.call()
-
-        assertEquals(0, result)
-        verify { courseService.applyCourseFile(any()) }
-        verify { mockCli.out(match { it.contains("Updated course") }) }
-    }
-
-    // ==================== AddLab Tests ====================
+    // ==================== Lab changes ====================
 
     @Test
-    fun `AddLab should return 1 when file not found`() {
-        val addLab = AddLab(courseService, courseRepository, appTimeZoneService)
-        addLab.filePath = "/nonexistent/path/lab.yml"
-        addLab.cli = mockCli
+    fun `AddLab should return 1 when file not found, without calling the server`() {
+        val cs30 = mockk<Cs30ApiClient>()
 
-        val result = addLab.call()
+        val result = AddLab(cs30).apply { filePath = "/nonexistent/path/lab.yml"; cli = mockCli }.call()
 
         assertEquals(1, result)
         verify { mockCli.err("ERROR: File not found: /nonexistent/path/lab.yml") }
+        verify(exactly = 0) { cs30.addLab(any()) }
     }
 
     @Test
-    fun `AddLab should return 1 when file is invalid YAML`() {
-        val invalidFile = File(tempDir, "invalid.yml")
-        invalidFile.writeText("this is not valid yaml: [")
+    fun `AddLab sends the file as it is and prints what the server did`() {
+        val yaml = "code: CS101\nlabNumber: 1\nstartDateTime: \"2024-09-02T10:00:00\"\nendDateTime: \"2024-09-02T11:15:00\"\n"
+        val labFile = File(tempDir, "lab.yml").apply { writeText(yaml) }
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.addLab(yaml) } returns
+            AdminOperationResult(messages = listOf("Added Lab 1 to CS101 with 0 problem(s)"), changed = true)
 
-        val addLab = AddLab(courseService, courseRepository, appTimeZoneService)
-        addLab.filePath = invalidFile.absolutePath
-        addLab.cli = mockCli
-
-        val result = addLab.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err(match { it.startsWith("ERROR: Error parsing file:") }) }
-    }
-
-    @Test
-    fun `AddLab should return 1 when course not found`() {
-        val validYaml = """
-            code: CS101
-            labNumber: 1
-            startDateTime: "2024-09-02T10:00:00"
-            endDateTime: "2024-09-02T11:15:00"
-            problems:
-              - name: "testproblem"
-        """.trimIndent()
-        val labFile = File(tempDir, "lab.yml")
-        labFile.writeText(validYaml)
-
-        every { courseRepository.findByCode("CS101") } returns null
-
-        val addLab = AddLab(courseService, courseRepository, appTimeZoneService)
-        addLab.filePath = labFile.absolutePath
-        addLab.cli = mockCli
-
-        val result = addLab.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err("ERROR: Course not found: CS101") }
-    }
-
-    @Test
-    fun `AddLab should return 0 and add new lab when valid YAML`() {
-        val validYaml = """
-            code: CS101
-            labNumber: 1
-            startDateTime: "2024-09-02T10:00:00"
-            endDateTime: "2024-09-02T11:15:00"
-            problems:
-              - name: "testproblem"
-                language: Python
-              - name: "anotherproblem"
-        """.trimIndent()
-        val labFile = File(tempDir, "lab.yml")
-        labFile.writeText(validYaml)
-
-        val course = mockk<Course>(relaxed = true)
-        every { course.language } returns "Java"
-        every { courseRepository.findByCode("CS101") } returns course
-        every { courseService.addLab("CS101", any()) } returns "Added Lab 1 to CS101 (Section 1) with 2 problem(s)"
-
-        val addLab = AddLab(courseService, courseRepository, appTimeZoneService)
-        addLab.filePath = labFile.absolutePath
-        addLab.cli = mockCli
-
-        val result = addLab.call()
+        val result = AddLab(cs30).apply { filePath = labFile.absolutePath; cli = mockCli }.call()
 
         assertEquals(0, result)
-        verify { courseService.addLab("CS101", any()) }
-        verify { mockCli.out("Added Lab 1 to CS101 (Section 1) with 2 problem(s)") }
+        verify { mockCli.out("Added Lab 1 to CS101 with 0 problem(s)") }
     }
 
     @Test
-    fun `AddLab should return 0 and update existing lab`() {
-        val validYaml = """
-            code: CS101
-            labNumber: 1
-            startDateTime: "2024-09-02T10:00:00"
-            endDateTime: "2024-09-02T11:15:00"
-            problems:
-              - name: "testproblem"
-        """.trimIndent()
-        val labFile = File(tempDir, "lab.yml")
-        labFile.writeText(validYaml)
+    fun `AddLab prints the server's reason for a file it cannot use and exits 1`() {
+        val labFile = File(tempDir, "lab.yml").apply { writeText("this is not valid yaml: [") }
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.addLab(any()) } returns AdminOperationResult.invalid("Error parsing the lab file: bad")
 
-        val course = mockk<Course>(relaxed = true)
-        every { course.language } returns "Java"
-        every { courseRepository.findByCode("CS101") } returns course
-        every { courseService.addLab("CS101", any()) } returns "Updated Lab 1 in CS101 (Section 1) with 1 problem(s)"
-
-        val addLab = AddLab(courseService, courseRepository, appTimeZoneService)
-        addLab.filePath = labFile.absolutePath
-        addLab.cli = mockCli
-
-        val result = addLab.call()
-
-        assertEquals(0, result)
-        verify { mockCli.out("Updated Lab 1 in CS101 (Section 1) with 1 problem(s)") }
-    }
-
-    @Test
-    fun `AddLab should use course default language when problem language not specified`() {
-        val validYaml = """
-            code: CS101
-            labNumber: 1
-            startDateTime: "2024-09-02T10:00:00"
-            endDateTime: "2024-09-02T11:15:00"
-            problems:
-              - name: "testproblem"
-        """.trimIndent()
-        val labFile = File(tempDir, "lab.yml")
-        labFile.writeText(validYaml)
-
-        val course = mockk<Course>(relaxed = true)
-        every { course.language } returns "Python"
-        every { courseRepository.findByCode("CS101") } returns course
-
-        val capturedLab = slot<ScheduledLab>()
-        every { courseService.addLab("CS101", capture(capturedLab)) } returns "Added Lab 1"
-
-        val addLab = AddLab(courseService, courseRepository, appTimeZoneService)
-        addLab.filePath = labFile.absolutePath
-        addLab.cli = mockCli
-
-        addLab.call()
-
-        assertEquals("Python", capturedLab.captured.problems.first().language)
-    }
-
-    @Test
-    fun `AddLab should return 1 when courseService returns error`() {
-        val validYaml = """
-            code: CS101
-            labNumber: 1
-            startDateTime: "2024-09-02T10:00:00"
-            endDateTime: "2024-09-02T11:15:00"
-            problems: []
-        """.trimIndent()
-        val labFile = File(tempDir, "lab.yml")
-        labFile.writeText(validYaml)
-
-        val course = mockk<Course>(relaxed = true)
-        every { course.language } returns "Java"
-        every { courseRepository.findByCode("CS101") } returns course
-        every { courseService.addLab("CS101", any()) } returns "ERROR: Something went wrong"
-
-        val addLab = AddLab(courseService, courseRepository, appTimeZoneService)
-        addLab.filePath = labFile.absolutePath
-        addLab.cli = mockCli
-
-        val result = addLab.call()
+        val result = AddLab(cs30).apply { filePath = labFile.absolutePath; cli = mockCli }.call()
 
         assertEquals(1, result)
-        verify { mockCli.err("ERROR: Something went wrong") }
+        verify { mockCli.err("ERROR: Error parsing the lab file: bad") }
     }
 
-    // ==================== AddStudent Tests ====================
+    @Test
+    fun `CancelLab and UpdateProblemLanguage send the course, lab and problem`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.cancelLab("CS101", 2) } returns
+            AdminOperationResult(messages = listOf("Removed Lab 2 from schedule"), changed = true)
+        every { cs30.updateProblemLanguage("CS101", 1, "hello", "python") } returns
+            AdminOperationResult(messages = listOf("Problem 'hello' in Lab 1 is already 'python'"))
+
+        assertEquals(0, CancelLab(cs30).apply { courseCode = "CS101"; labNumber = 2; cli = mockCli }.call())
+        assertEquals(
+            0,
+            UpdateProblemLanguage(cs30).apply {
+                courseCode = "CS101"; labNumber = 1; problemName = "hello"; language = "python"; cli = mockCli
+            }.call(),
+        )
+        verify { mockCli.out("Removed Lab 2 from schedule") }
+        verify { mockCli.out("Problem 'hello' in Lab 1 is already 'python'") }
+    }
 
     @Test
-    fun `AddStudent should return 0 on success`() {
-        every { courseService.addStudentToCourse("CS-101", "student@test.edu") } returns
-            "Added student student@test.edu to course CS-101"
+    fun `CancelLab of a lab that is not there exits 1`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.cancelLab("CS101", 9) } returns AdminOperationResult.notFound("Lab 9 not found in CS101")
 
-        val addStudent = AddStudent(courseService)
-        addStudent.code = "CS-101"
-        addStudent.email = "student@test.edu"
-        addStudent.cli = mockCli
+        assertEquals(1, CancelLab(cs30).apply { courseCode = "CS101"; labNumber = 9; cli = mockCli }.call())
+        verify { mockCli.err("ERROR: Lab 9 not found in CS101") }
+    }
 
-        val result = addStudent.call()
+    // ==================== Course and roster changes ====================
+
+    @Test
+    fun `AddStudent prints the change and exits 0`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.addStudent("CS-101", "student@test.edu") } returns
+            AdminOperationResult(messages = listOf("Added student student@test.edu to course CS-101"), changed = true)
+
+        val result = AddStudent(cs30).apply { code = "CS-101"; email = "student@test.edu"; cli = mockCli }.call()
 
         assertEquals(0, result)
         verify { mockCli.out("Added student student@test.edu to course CS-101") }
     }
 
     @Test
-    fun `AddStudent should return 1 on failure`() {
-        every { courseService.addStudentToCourse("CS-101", "student@test.edu") } returns
-            "Course not found: CS-101"
+    fun `AddStudent of a student already enrolled exits 0, so a re-run is not a failure`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.addStudent("CS-101", "student@test.edu") } returns
+            AdminOperationResult(messages = listOf("Student student@test.edu is already enrolled in CS-101"))
 
-        val addStudent = AddStudent(courseService)
-        addStudent.code = "CS-101"
-        addStudent.email = "student@test.edu"
-        addStudent.cli = mockCli
-
-        val result = addStudent.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err("Course not found: CS-101") }
-    }
-
-    // ==================== ChangeEndDate Tests ====================
-
-    @Test
-    fun `ChangeEndDate should return 1 for invalid date format`() {
-        val changeEndDate = ChangeEndDate(appTimeZoneService, courseService)
-        changeEndDate.code = "CS-101"
-        changeEndDate.endDate = "invalid-date"
-        changeEndDate.cli = mockCli
-
-        val result = changeEndDate.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err("ERROR: Invalid date format: invalid-date (expected yyyy-MM-dd)") }
-    }
-
-    @Test
-    fun `ChangeEndDate should return 1 when course not found`() {
-        every { courseService.changeEndDate("CS-101", any()) } returns
-            "ERROR: Course not found: CS-101"
-
-        val changeEndDate = ChangeEndDate(appTimeZoneService, courseService)
-        changeEndDate.code = "CS-101"
-        changeEndDate.endDate = "2024-12-31"
-        changeEndDate.cli = mockCli
-
-        val result = changeEndDate.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err("ERROR: Course not found: CS-101") }
-    }
-
-    @Test
-    fun `ChangeEndDate should return 0 and report the updated course`() {
-        every { courseService.changeEndDate("CS-101", any()) } returns
-            "Updated end date for CS-101 to 2024-12-31"
-
-        val changeEndDate = ChangeEndDate(appTimeZoneService, courseService)
-        changeEndDate.code = "CS-101"
-        changeEndDate.endDate = "2024-12-31"
-        changeEndDate.cli = mockCli
-
-        val result = changeEndDate.call()
+        val result = AddStudent(cs30).apply { code = "CS-101"; email = "student@test.edu"; cli = mockCli }.call()
 
         assertEquals(0, result)
-        // The date reaches the service converted to UTC, not as the raw string.
-        verify {
-            courseService.changeEndDate(
-                "CS-101",
-                appTimeZoneService.toUtc(LocalDate.parse("2024-12-31").atStartOfDay())
-            )
-        }
-        verify(exactly = 1) { mockCli.out("Updated end date for CS-101 to 2024-12-31") }
-    }
-
-    // ==================== RemoveCourse Tests ====================
-
-    @Test
-    fun `RemoveCourse should return 0 when course deleted`() {
-        every { courseService.removeCourse("CS-101") } returns
-            "Deleted course CS-101"
-
-        val removeCourse = RemoveCourse(courseService)
-        removeCourse.code = "CS-101"
-        removeCourse.cli = mockCli
-
-        val result = removeCourse.call()
-
-        assertEquals(0, result)
-        verify { mockCli.out("Deleted course CS-101") }
+        verify { mockCli.out("Student student@test.edu is already enrolled in CS-101") }
     }
 
     @Test
-    fun `RemoveCourse should return 1 when course not ended yet`() {
-        every { courseService.removeCourse("CS-101") } returns
-            "Cannot delete course CS-101 because it has not ended yet"
+    fun `AddStudent to an unknown course exits 1`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.addStudent("CS-999", any()) } returns AdminOperationResult.notFound("Course not found: CS-999")
 
-        val removeCourse = RemoveCourse(courseService)
-        removeCourse.code = "CS-101"
-        removeCourse.cli = mockCli
-
-        val result = removeCourse.call()
+        val result = AddStudent(cs30).apply { code = "CS-999"; email = "student@test.edu"; cli = mockCli }.call()
 
         assertEquals(1, result)
-        verify { mockCli.err("Cannot delete course CS-101 because it has not ended yet") }
+        verify { mockCli.err("ERROR: Course not found: CS-999") }
     }
 
-    // ==================== RemoveStudent Tests ====================
+    @Test
+    fun `AddStudent with a TA token reports the server's refusal`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.addStudent(any(), any()) } throws Cs30ApiException("add student a@b.edu to CS-101: Only the admin token can do this")
+
+        val result = AddStudent(cs30).apply { code = "CS-101"; email = "a@b.edu"; cli = mockCli }.call()
+
+        assertEquals(1, result)
+        verify { mockCli.err("ERROR: add student a@b.edu to CS-101: Only the admin token can do this") }
+    }
 
     @Test
-    fun `RemoveStudent should return 0 on success`() {
-        every { courseService.removeStudentFromCourse("CS-101", "student@test.edu") } returns
-            "Removed student student@test.edu from course CS-101"
+    fun `RemoveStudent sends the course and email`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.removeStudent("CS-101", "student@test.edu") } returns
+            AdminOperationResult(messages = listOf("Removed student student@test.edu from course CS-101"), changed = true)
 
-        val removeStudent = RemoveStudent(courseService)
-        removeStudent.code = "CS-101"
-        removeStudent.email = "student@test.edu"
-        removeStudent.cli = mockCli
-
-        val result = removeStudent.call()
+        val result = RemoveStudent(cs30).apply { code = "CS-101"; email = "student@test.edu"; cli = mockCli }.call()
 
         assertEquals(0, result)
         verify { mockCli.out("Removed student student@test.edu from course CS-101") }
     }
 
     @Test
-    fun `RemoveStudent should return 1 when student not found`() {
-        every { courseService.removeStudentFromCourse("CS-101", "student@test.edu") } returns
-            "Student student@test.edu is not enrolled in CS-101"
+    fun `ChangeEndDate refuses a malformed date without calling the server`() {
+        val cs30 = mockk<Cs30ApiClient>()
 
-        val removeStudent = RemoveStudent(courseService)
-        removeStudent.code = "CS-101"
-        removeStudent.email = "student@test.edu"
-        removeStudent.cli = mockCli
-
-        val result = removeStudent.call()
+        val result = ChangeEndDate(cs30).apply { code = "CS-101"; endDate = "invalid-date"; cli = mockCli }.call()
 
         assertEquals(1, result)
-        verify { mockCli.err("Student student@test.edu is not enrolled in CS-101") }
+        verify { mockCli.err("ERROR: Invalid date format: invalid-date (expected yyyy-MM-dd)") }
+        verify(exactly = 0) { cs30.changeEndDate(any(), any()) }
     }
 
-    // ==================== FindCourse Tests ====================
-
     @Test
-    fun `FindCourse should return 0 when course found`() {
-        every { courseService.findCourse("CS-101") } returns
-            listOf(
-                "Course: CS-101",
-                "  Year: 2024",
-                "  Students enrolled: 2",
-                "    - student1@test.edu"
-            )
+    fun `ChangeEndDate sends the date as given`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.changeEndDate("CS-101", LocalDate.of(2024, 12, 31)) } returns
+            AdminOperationResult(messages = listOf("Updated end date for CS-101 to 2024-12-31"), changed = true)
 
-        val findCourse = FindCourse(courseService)
-        findCourse.code = "CS-101"
-        findCourse.cli = mockCli
-
-        val result = findCourse.call()
+        val result = ChangeEndDate(cs30).apply { code = "CS-101"; endDate = "2024-12-31"; cli = mockCli }.call()
 
         assertEquals(0, result)
-        verify { mockCli.out("Course: CS-101") }
+        verify(exactly = 1) { mockCli.out("Updated end date for CS-101 to 2024-12-31") }
     }
 
     @Test
-    fun `FindCourse should return 1 when course not found`() {
-        every { courseService.findCourse("CS-999") } returns
-            listOf("ERROR: Course not found: CS-999")
+    fun `RemoveCourse of a course that has not ended exits 1`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.removeCourse("CS-101") } returns
+            AdminOperationResult(errors = listOf("Cannot delete course CS-101 because it has not ended yet"))
 
-        val findCourse = FindCourse(courseService)
-        findCourse.code = "CS-999"
-        findCourse.cli = mockCli
+        val result = RemoveCourse(cs30).apply { code = "CS-101"; cli = mockCli }.call()
 
-        val result = findCourse.call()
+        assertEquals(1, result)
+        verify { mockCli.err("ERROR: Cannot delete course CS-101 because it has not ended yet") }
+    }
+
+    @Test
+    fun `RemoveCourse prints the deletion and exits 0`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.removeCourse("CS-101") } returns AdminOperationResult(messages = listOf("Deleted course CS-101"), changed = true)
+
+        val result = RemoveCourse(cs30).apply { code = "CS-101"; cli = mockCli }.call()
+
+        assertEquals(0, result)
+        verify { mockCli.out("Deleted course CS-101") }
+    }
+
+    @Test
+    fun `AddTA and RemoveTA send the course and email`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.addTa("CS-101", "ta@test.edu") } returns AdminOperationResult(messages = listOf("Added TA ta@test.edu to course CS-101"), changed = true)
+        every { cs30.removeTa("CS-101", "ta@test.edu") } returns AdminOperationResult(messages = listOf("TA ta@test.edu is not assigned to CS-101"))
+
+        assertEquals(0, AddTA(cs30).apply { code = "CS-101"; email = "ta@test.edu"; cli = mockCli }.call())
+        assertEquals(0, RemoveTA(cs30).apply { code = "CS-101"; email = "ta@test.edu"; cli = mockCli }.call())
+
+        verify { mockCli.out("Added TA ta@test.edu to course CS-101") }
+        verify { mockCli.out("TA ta@test.edu is not assigned to CS-101") }
+    }
+
+    // ==================== FindCourse / FindStudent / ValidateCourse Tests ====================
+
+    @Test
+    fun `FindCourse prints what the server returns and exits 0`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.findCourse("CS30-F26-S1") } returns
+            AdminOperationResult(messages = listOf("Course: CS30-F26-S1 (Section 1)", "  Students enrolled: 0"))
+
+        val result = FindCourse(cs30).apply { code = "CS30-F26-S1"; cli = mockCli }.call()
+
+        assertEquals(0, result)
+        verify { mockCli.out("Course: CS30-F26-S1 (Section 1)") }
+        verify { mockCli.out("  Students enrolled: 0") }
+    }
+
+    @Test
+    fun `FindCourse prints the server's errors as ERROR lines and exits 1`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.findCourse("CS-999") } returns AdminOperationResult.notFound("Course not found: CS-999")
+
+        val result = FindCourse(cs30).apply { code = "CS-999"; cli = mockCli }.call()
 
         assertEquals(1, result)
         verify { mockCli.err("ERROR: Course not found: CS-999") }
     }
 
-    // ==================== FindStudent Tests ====================
+    @Test
+    fun `FindCourse reports a server it cannot reach instead of throwing`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.findCourse(any()) } throws Cs30ApiException("cannot reach https://cs30.test: Connection refused")
+
+        val result = FindCourse(cs30).apply { code = "CS30-F26-S1"; cli = mockCli }.call()
+
+        assertEquals(1, result)
+        verify { mockCli.err("ERROR: cannot reach https://cs30.test: Connection refused") }
+    }
 
     @Test
-    fun `FindStudent should return 0 when student found in courses`() {
-        every { courseService.findStudent("student@test.edu") } returns
-            listOf(
-                "Student: student@test.edu",
-                "Enrolled in 2 course(s):",
-                "  - CS-101",
-                "  - CS-102 (Section 1)"
-            )
+    fun `FindStudent prints the student's courses`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.findStudent("student@test.edu") } returns
+            AdminOperationResult(messages = listOf("Student: student@test.edu", "Enrolled in 1 course(s):"))
 
-        val findStudent = FindStudent(courseService)
-        findStudent.email = "student@test.edu"
-        findStudent.cli = mockCli
-
-        val result = findStudent.call()
+        val result = FindStudent(cs30).apply { email = "student@test.edu"; cli = mockCli }.call()
 
         assertEquals(0, result)
         verify { mockCli.out("Student: student@test.edu") }
     }
 
     @Test
-    fun `FindStudent should return 1 when student not found`() {
-        every { courseService.findStudent("unknown@test.edu") } returns
-            listOf("ERROR: No courses found for student: unknown@test.edu")
+    fun `FindStudent exits 1 when the student is in no course`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.findStudent("unknown@test.edu") } returns
+            AdminOperationResult.notFound("No courses found for student: unknown@test.edu")
 
-        val findStudent = FindStudent(courseService)
-        findStudent.email = "unknown@test.edu"
-        findStudent.cli = mockCli
-
-        val result = findStudent.call()
+        val result = FindStudent(cs30).apply { email = "unknown@test.edu"; cli = mockCli }.call()
 
         assertEquals(1, result)
         verify { mockCli.err("ERROR: No courses found for student: unknown@test.edu") }
+    }
+
+    @Test
+    fun `ValidateCourse prints each problem's check and exits 0 when none is missing`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.validateCourse("CS30-F26-S1") } returns
+            AdminOperationResult(messages = listOf("  ✓ babyshark", "All problems exist in the git repo."))
+
+        val result = ValidateCourse(cs30).apply { courseCode = "CS30-F26-S1"; cli = mockCli }.call()
+
+        assertEquals(0, result)
+        verify { mockCli.out("All problems exist in the git repo.") }
+    }
+
+    @Test
+    fun `ValidateCourse exits 1 and names the missing problems`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.validateCourse("CS30-F26-S1") } returns AdminOperationResult(
+            messages = listOf("  ✗ gone (MISSING)"),
+            errors = listOf("Missing problems (1): gone"),
+        )
+
+        val result = ValidateCourse(cs30).apply { courseCode = "CS30-F26-S1"; cli = mockCli }.call()
+
+        assertEquals(1, result)
+        verify { mockCli.out("  ✗ gone (MISSING)") }
+        verify { mockCli.err("ERROR: Missing problems (1): gone") }
     }
 
     // ====================================================================================
     // ProblemCli Tests
     // ====================================================================================
 
-    // ==================== AddProblem Tests ====================
+    // ==================== Problem pool ====================
 
     @Test
     fun `AddProblem should return 1 when zip file not found`() {
-        val addProblem = AddProblem("http://localhost:8080", "test-token")
-        addProblem.problemZip = "/nonexistent/path/problem.zip"
-        addProblem.courseCode = "CS-200"
-        addProblem.cli = mockCli
+        val cs30 = mockk<Cs30ApiClient>()
 
-        val result = addProblem.call()
+        val result = AddProblem(cs30).apply { problemZip = "/nonexistent/p.zip"; courseCode = "CS101"; cli = mockCli }.call()
 
         assertEquals(1, result)
-        verify { mockCli.err("ERROR: ZIP file not found: /nonexistent/path/problem.zip") }
+        verify { mockCli.err("ERROR: ZIP file not found: /nonexistent/p.zip") }
     }
 
     @Test
     fun `AddProblem should return 1 when path points to a directory not a file`() {
-        val addProblem = AddProblem("http://localhost:8080", "test-token")
-        addProblem.problemZip = tempDir.absolutePath
-        addProblem.courseCode = "CS-200"
-        addProblem.cli = mockCli
+        val cs30 = mockk<Cs30ApiClient>()
 
-        val result = addProblem.call()
+        val result = AddProblem(cs30).apply { problemZip = tempDir.absolutePath; courseCode = "CS101"; cli = mockCli }.call()
 
         assertEquals(1, result)
-        verify { mockCli.err(match { it.startsWith("ERROR: ZIP file not found:") }) }
+        verify(exactly = 0) { cs30.uploadProblem(any(), any(), any()) }
     }
 
+    @Test
+    fun `AddProblem uploads the zip and names the problem the server added`() {
+        val zip = File(tempDir, "hello.zip").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.uploadProblem("CS101", byteArrayOf(1, 2, 3), "hello.zip") } returns "hello"
 
-    // ==================== AddProblems Tests ====================
+        val result = AddProblem(cs30).apply { problemZip = zip.absolutePath; courseCode = "CS101"; cli = mockCli }.call()
+
+        assertEquals(0, result)
+        verify { mockCli.out("Problem 'hello' uploaded successfully!") }
+    }
+
+    @Test
+    fun `AddProblem reports the server's refusal`() {
+        val zip = File(tempDir, "hello.zip").apply { writeBytes(byteArrayOf(1)) }
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.uploadProblem(any(), any(), any()) } throws Cs30ApiException("This token is not the TA for CS101")
+
+        val result = AddProblem(cs30).apply { problemZip = zip.absolutePath; courseCode = "CS101"; cli = mockCli }.call()
+
+        assertEquals(1, result)
+        verify { mockCli.err("ERROR: This token is not the TA for CS101") }
+    }
 
     @Test
     fun `AddProblems should return 1 when directory not found`() {
-        val addProblems = AddProblems("http://localhost:8080", "test-token")
-        addProblems.problemsDir = "/nonexistent/path"
-        addProblems.courseCode = "CS-200"
-        addProblems.cli = mockCli
+        val cs30 = mockk<Cs30ApiClient>()
 
-        val result = addProblems.call()
+        val result = AddProblems(cs30).apply { problemsDir = "/nonexistent/dir"; courseCode = "CS101"; cli = mockCli }.call()
 
         assertEquals(1, result)
-        verify { mockCli.err("ERROR: Problems directory not found or is not a directory: /nonexistent/path") }
-    }
-
-    // ==================== RemoveProblem Tests ====================
-
-    @Test
-    fun `RemoveProblem should return 1 when git repo is blank`() {
-        val removeProblem = RemoveProblem(gitService)
-        removeProblem.problemGitRepo = ""
-        removeProblem.problemName = "testproblem"
-        removeProblem.cli = mockCli
-
-        val result = removeProblem.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err("ERROR: Git repository path is required") }
+        verify { mockCli.err("ERROR: Problems directory not found or is not a directory: /nonexistent/dir") }
     }
 
     @Test
-    fun `RemoveProblem should return 0 on success`() {
-        val removeProblem = RemoveProblem(gitService)
-        removeProblem.problemGitRepo = "/tmp/problems"
-        removeProblem.problemName = "testproblem"
-        removeProblem.cli = mockCli
+    fun `AddProblems zips each problem folder, leaving loose files out, and reports how many were added`() {
+        File(tempDir, "alpha/data").mkdirs()
+        File(tempDir, "alpha/problem.yaml").writeText("name: alpha")
+        File(tempDir, "beta").mkdirs()
+        File(tempDir, "notes.txt").writeText("not a problem")
+        val sent = slot<ByteArray>()
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.uploadProblems("CS101", capture(sent)) } returns listOf("alpha", "beta")
 
-        val result = removeProblem.call()
+        val result = AddProblems(cs30).apply { problemsDir = tempDir.absolutePath; courseCode = "CS101"; cli = mockCli }.call()
 
         assertEquals(0, result)
-        verify { gitService.removeProblemFromRepo("/tmp/problems", "testproblem") }
-        verify { mockCli.out("Problem removed successfully!") }
+        verify { mockCli.out("2 problem(s) added successfully!") }
+        val entries = java.util.zip.ZipInputStream(sent.captured.inputStream()).use { zip ->
+            generateSequence { zip.nextEntry }.map { it.name }.toList()
+        }
+        assertEquals(listOf("alpha/", "alpha/data/", "alpha/problem.yaml", "beta/"), entries)
     }
 
     @Test
-    fun `RemoveProblem should return 1 when git service throws exception`() {
-        every { gitService.removeProblemFromRepo(any(), any()) } throws RuntimeException("Problem not found")
+    fun `RemoveProblem refuses a path for a name without calling the server`() {
+        val cs30 = mockk<Cs30ApiClient>()
 
-        val removeProblem = RemoveProblem(gitService)
-        removeProblem.problemGitRepo = "/tmp/problems"
-        removeProblem.problemName = "nonexistent"
-        removeProblem.cli = mockCli
-
-        val result = removeProblem.call()
+        val result = RemoveProblem(cs30).apply { courseCode = "CS101"; problemName = "../students"; cli = mockCli }.call()
 
         assertEquals(1, result)
-        verify { mockCli.err("ERROR: Problem not found") }
-    }
-
-    // ==================== UpdateProblemLanguage Tests ====================
-
-    @Test
-    fun `UpdateProblemLanguage should return 1 when course not found`() {
-        every { courseRepository.findByCode("CS-101") } returns null
-
-        val updateProblemLanguage = UpdateProblemLanguage(courseRepository, labService, courseService)
-        updateProblemLanguage.courseCode = "CS-101"
-        updateProblemLanguage.labNumber = 1
-        updateProblemLanguage.problemName = "testproblem"
-        updateProblemLanguage.language = "python"
-        updateProblemLanguage.cli = mockCli
-
-        val result = updateProblemLanguage.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err("ERROR: Course not found: CS-101") }
+        verify { mockCli.err("ERROR: Not a problem name: ../students") }
+        verify(exactly = 0) { cs30.removeProblem(any(), any()) }
     }
 
     @Test
-    fun `UpdateProblemLanguage should return 0 on success`() {
-        val course = mockk<Course>(relaxed = true)
-        every { courseRepository.findByCode("CS-101") } returns course
-        every { labService.updateProblemLanguage(course, 1, "testproblem", "python") } returns "Updated language to python"
+    fun `RemoveProblem sends the course and problem, and a problem not in the pool exits 0`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.removeProblem("CS101", "gone") } returns
+            AdminOperationResult(messages = listOf("Problem 'gone' is not in /repos/problems"))
 
-        val updateProblemLanguage = UpdateProblemLanguage(courseRepository, labService, courseService)
-        updateProblemLanguage.courseCode = "CS-101"
-        updateProblemLanguage.labNumber = 1
-        updateProblemLanguage.problemName = "testproblem"
-        updateProblemLanguage.language = "python"
-        updateProblemLanguage.cli = mockCli
-
-        val result = updateProblemLanguage.call()
+        val result = RemoveProblem(cs30).apply { courseCode = "CS101"; problemName = "gone"; cli = mockCli }.call()
 
         assertEquals(0, result)
-        verify { mockCli.out("Updated language to python") }
-    }
-
-    // ==================== CancelLab Tests ====================
-
-    @Test
-    fun `CancelLab should return 1 when course not found`() {
-        every { courseRepository.findByCode("CS-101") } returns null
-
-        val cancelLab = CancelLab(courseRepository, labService, courseService)
-        cancelLab.courseCode = "CS-101"
-        cancelLab.labNumber = 1
-        cancelLab.cli = mockCli
-
-        val result = cancelLab.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err("ERROR: Course not found: CS-101") }
-    }
-
-    @Test
-    fun `CancelLab should return 0 on success`() {
-        val course = mockk<Course>(relaxed = true)
-        every { courseRepository.findByCode("CS-101") } returns course
-        every { labService.cancelLab(course, 1) } returns listOf("Removed problem: testproblem", "Lab 1 cancelled")
-
-        val cancelLab = CancelLab(courseRepository, labService, courseService)
-        cancelLab.courseCode = "CS-101"
-        cancelLab.labNumber = 1
-        cancelLab.cli = mockCli
-
-        val result = cancelLab.call()
-
-        assertEquals(0, result)
-        verify { mockCli.out("Lab cancelled successfully!") }
-    }
-
-    @Test
-    fun `CancelLab should return 1 when lab service returns error`() {
-        val course = mockk<Course>(relaxed = true)
-        every { courseRepository.findByCode("CS-101") } returns course
-        every { labService.cancelLab(course, 1) } returns listOf("ERROR: Lab not found")
-
-        val cancelLab = CancelLab(courseRepository, labService, courseService)
-        cancelLab.courseCode = "CS-101"
-        cancelLab.labNumber = 1
-        cancelLab.cli = mockCli
-
-        val result = cancelLab.call()
-
-        assertEquals(1, result)
-    }
-
-    // ==================== ValidateCourse Tests ====================
-
-    @Test
-    fun `ValidateCourse should return 1 when course not found`() {
-        every { courseRepository.findByCode("CS-101") } returns null
-
-        val validateCourse = ValidateCourse(courseRepository, gitService, courseService)
-        validateCourse.courseCode = "CS-101"
-        validateCourse.cli = mockCli
-
-        val result = validateCourse.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err("ERROR: Course not found: CS-101") }
-    }
-
-    @Test
-    fun `ValidateCourse should return 1 when problem git repo is blank`() {
-        val course = mockk<Course>(relaxed = true)
-        every { course.problemGitRepo } returns ""
-        every { courseRepository.findByCode("CS-101") } returns course
-
-        val validateCourse = ValidateCourse(courseRepository, gitService, courseService)
-        validateCourse.courseCode = "CS-101"
-        validateCourse.cli = mockCli
-
-        val result = validateCourse.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err("ERROR: Course does not have a problem git repository configured") }
-    }
-
-    @Test
-    fun `ValidateCourse should return 0 when no problems in course`() {
-        val course = mockk<Course>(relaxed = true)
-        every { course.problemGitRepo } returns "/tmp/problems"
-        every { course.labs } returns mutableListOf()
-        every { courseRepository.findByCode("CS-101") } returns course
-
-        val validateCourse = ValidateCourse(courseRepository, gitService, courseService)
-        validateCourse.courseCode = "CS-101"
-        validateCourse.cli = mockCli
-
-        val result = validateCourse.call()
-
-        assertEquals(0, result)
-        verify { mockCli.out("No problems found in course.") }
+        verify { mockCli.out("Problem 'gone' is not in /repos/problems") }
     }
 
     // ====================================================================================
@@ -801,70 +500,6 @@ class CliTest {
         // It lives in hibernate-community-dialects rather than hibernate-core, so it is a
         // separate dependency and this is what breaks if it goes missing
         assertNotNull(Class.forName("org.hibernate.community.dialect.SQLiteDialect"))
-    }
-
-    @Test
-    fun `ValidateCourse should return 0 when all problems exist`() {
-        val problem1 = mockk<Problem>(relaxed = true)
-        every { problem1.name } returns "problem1"
-        val problem2 = mockk<Problem>(relaxed = true)
-        every { problem2.name } returns "problem2"
-        val lab = mockk<ScheduledLab>(relaxed = true)
-        every { lab.problems } returns mutableListOf(problem1, problem2)
-        val course = mockk<Course>(relaxed = true)
-        every { course.problemGitRepo } returns "/tmp/problems"
-        every { course.labs } returns mutableListOf(lab)
-        every { courseRepository.findByCode("CS-101") } returns course
-        every { gitService.problemExistsInRepo("/tmp/problems", "problem1") } returns true
-        every { gitService.problemExistsInRepo("/tmp/problems", "problem2") } returns true
-
-        val validateCourse = ValidateCourse(courseRepository, gitService, courseService)
-        validateCourse.courseCode = "CS-101"
-        validateCourse.cli = mockCli
-
-        val result = validateCourse.call()
-
-        assertEquals(0, result)
-        verify { mockCli.out("All problems exist in the git repo.") }
-    }
-
-    @Test
-    fun `ValidateCourse should return 1 when some problems are missing`() {
-        val problem1 = mockk<Problem>(relaxed = true)
-        every { problem1.name } returns "problem1"
-        val problem2 = mockk<Problem>(relaxed = true)
-        every { problem2.name } returns "missing_problem"
-        val lab = mockk<ScheduledLab>(relaxed = true)
-        every { lab.problems } returns mutableListOf(problem1, problem2)
-        val course = mockk<Course>(relaxed = true)
-        every { course.problemGitRepo } returns "/tmp/problems"
-        every { course.labs } returns mutableListOf(lab)
-        every { courseRepository.findByCode("CS-101") } returns course
-        every { gitService.problemExistsInRepo("/tmp/problems", "problem1") } returns true
-        every { gitService.problemExistsInRepo("/tmp/problems", "missing_problem") } returns false
-
-        val validateCourse = ValidateCourse(courseRepository, gitService, courseService)
-        validateCourse.courseCode = "CS-101"
-        validateCourse.cli = mockCli
-
-        val result = validateCourse.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err(match { it.contains("Missing problems") }) }
-    }
-
-    @Test
-    fun `ValidateCourse should return 1 when the course does not exist`() {
-        every { courseRepository.findByCode("CS-999") } returns null
-
-        val validateCourse = ValidateCourse(courseRepository, gitService, courseService)
-        validateCourse.courseCode = "CS-999"
-        validateCourse.cli = mockCli
-
-        val result = validateCourse.call()
-
-        assertEquals(1, result)
-        verify { mockCli.err(match { it.startsWith("ERROR: Course not found: CS-999") }) }
     }
 
     // ====================================================================================
@@ -1127,12 +762,9 @@ class CliTest {
     // ==================== ExportCourse Tests ====================
 
     private fun exportCourse(output: String): ExportCourse {
-        val yamlService = mockk<CourseYamlService>()
-        val repository = mockk<CourseRepository>()
-        every { repository.findByCode("CS-200") } returns Course(code = "CS-200", studentGitRepo = "/repos/students")
-        every { yamlService.findCoursesInRepo("/repos/students") } returns listOf(mockk())
-        every { yamlService.render(any()) } returns "sections: []\n"
-        return ExportCourse(yamlService, repository).apply {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.exportCourse("CS-200") } returns "sections: []\n"
+        return ExportCourse(cs30).apply {
             code = "CS-200"
             outputFile = output
             cli = mockCli
@@ -1286,132 +918,55 @@ class CliTest {
         assertTrue(check.detail.contains("cannot reach"), check.detail)
     }
 
-    // ---- lab health selection --------------------------------------------------------------
+    // ---- lab health ---------------------------------------------------------------------------
 
-    private val labNow: LocalDateTime = LocalDateTime.of(2026, 10, 1, 12, 0)
+    private val labOpens: LocalDateTime = LocalDateTime.of(2026, 10, 1, 17, 0)
 
-    private fun courseWithLabs(code: String, section: Int, vararg starts: Pair<Int, LocalDateTime>): Course {
-        val course = Course(code = code, section = section)
-        starts.forEach { (number, start) ->
-            course.labs.add(ScheduledLab(labNumber = number, startDateTime = start, endDateTime = start.plusHours(3)))
-        }
-        return course
-    }
-
-    @Test
-    fun `labsToCheck takes only labs that have not started yet`() {
-        val course = courseWithLabs(
-            "CS30", 1,
-            1 to labNow.minusDays(7),     // over
-            2 to labNow.minusMinutes(5),  // running right now
-            3 to labNow.plusDays(2),      // to come
-        )
-
-        val chosen = labsToCheck(listOf(course), labNow, allLabs = false)
-
-        assertEquals(listOf(3), chosen.map { it.second.labNumber })
-    }
-
-    @Test
-    fun `labsToCheck takes every lab when a section was named`() {
-        val course = courseWithLabs(
-            "CS30", 1,
-            1 to labNow.minusDays(7),
-            2 to labNow.plusDays(2),
-        )
-
-        val chosen = labsToCheck(listOf(course), labNow, allLabs = true)
-
-        assertEquals(listOf(1, 2), chosen.map { it.second.labNumber })
-    }
-
-    @Test
-    fun `labsToCheck reports courses and sections in a stable order`() {
-        val later = courseWithLabs("CS46", 1, 1 to labNow.plusDays(1))
-        val earlier = courseWithLabs("CS30", 2, 5 to labNow.plusDays(1))
-        val earliest = courseWithLabs("CS30", 1, 9 to labNow.plusDays(1))
-
-        val chosen = labsToCheck(listOf(later, earlier, earliest), labNow, allLabs = false)
-
-        assertEquals(
-            listOf("CS30" to 1, "CS30" to 2, "CS46" to 1),
-            chosen.map { it.first.code to it.first.section },
-        )
-    }
-
-    @Test
-    fun `labsToCheck has nothing to do for a course whose labs are all over`() {
-        val course = courseWithLabs("CS30", 1, 1 to labNow.minusDays(3))
-
-        assertTrue(labsToCheck(listOf(course), labNow, allLabs = false).isEmpty())
-    }
-
-    private val realNow: LocalDateTime get() = LocalDateTime.now(java.time.ZoneOffset.UTC)
-
-    private fun report(courseId: String, labNumber: Int, ok: Boolean) = LabHealthReport(
-        courseId = courseId, labNumber = labNumber, ok = ok,
+    private fun report(code: String, labNumber: Int, ok: Boolean) = LabHealthReport(
+        courseId = code, labNumber = labNumber, ok = ok,
         judgeReachable = true, judgeReady = true, problems = emptyList(),
     )
 
     @Test
-    fun `checkLabs grades every lab still to come and passes when they are all ready`() {
-        val course = courseWithLabs("CS30", 1, 1 to realNow.minusDays(7), 2 to realNow.plusDays(2))
-        val repository = mockk<CourseRepository>()
-        val health = mockk<LabHealthService>()
-        every { repository.findAll() } returns listOf(course)
-        every { health.checkLab(course.id, 2) } returns report(course.id, 2, ok = true)
+    fun `checkLabs checks each lab the server lists, one request each, and passes when all are ready`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.labsToCheck(null) } returns listOf(LabRef("CS30-F26-S1", 1, 2, labOpens), LabRef("CS30-F26-S2", 2, 1, labOpens))
+        every { cs30.checkLab("CS30-F26-S1", 2) } returns report("CS30-F26-S1", 2, ok = true)
+        every { cs30.checkLab("CS30-F26-S2", 1) } returns report("CS30-F26-S2", 1, ok = true)
 
-        val doctor = Doctor(labHealthService = health, courseRepository = repository)
-
-        assertTrue(doctor.checkLabs())
-        verify(exactly = 1) { health.checkLab(course.id, 2) }
-        verify(exactly = 0) { health.checkLab(course.id, 1) }   // already over
+        assertTrue(Doctor().apply { this.cs30 = cs30 }.checkLabs())
+        verify(exactly = 1) { cs30.checkLab("CS30-F26-S1", 2) }
+        verify(exactly = 1) { cs30.checkLab("CS30-F26-S2", 1) }
     }
 
     @Test
     fun `checkLabs fails when a lab is not ready`() {
-        val course = courseWithLabs("CS30", 1, 3 to realNow.plusDays(1))
-        val repository = mockk<CourseRepository>()
-        val health = mockk<LabHealthService>()
-        every { repository.findAll() } returns listOf(course)
-        every { health.checkLab(course.id, 3) } returns report(course.id, 3, ok = false)
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.labsToCheck(null) } returns listOf(LabRef("CS30-F26-S1", 1, 3, labOpens))
+        every { cs30.checkLab("CS30-F26-S1", 3) } returns report("CS30-F26-S1", 3, ok = false)
 
-        assertFalse(Doctor(labHealthService = health, courseRepository = repository).checkLabs())
+        assertFalse(Doctor().apply { this.cs30 = cs30 }.checkLabs())
     }
 
     @Test
-    fun `checkLabs grades past labs too when a section is named`() {
-        val course = courseWithLabs("CS30", 2, 1 to realNow.minusDays(7), 2 to realNow.plusDays(2))
-        val repository = mockk<CourseRepository>()
-        val health = mockk<LabHealthService>()
-        every { repository.findByCode("CS30") } returns course
-        every { health.checkLab(course.id, any()) } returns report(course.id, 0, ok = true)
+    fun `checkLabs asks for every lab of a named course`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.labsToCheck("CS30-F26-S1") } returns emptyList()
 
-        val doctor = Doctor(labHealthService = health, courseRepository = repository).apply {
-            courseCode = "CS30"
-        }
-
-        assertTrue(doctor.checkLabs())
-        verify(exactly = 1) { health.checkLab(course.id, 1) }
-        verify(exactly = 1) { health.checkLab(course.id, 2) }
+        assertTrue(Doctor().apply { this.cs30 = cs30; courseCode = "CS30-F26-S1" }.checkLabs())
+        verify { cs30.labsToCheck("CS30-F26-S1") }
     }
 
     @Test
-    fun `checkLabs fails rather than reporting nothing when the section does not exist`() {
-        val repository = mockk<CourseRepository>()
-        val health = mockk<LabHealthService>()
-        every { repository.findByCode(any()) } returns null
+    fun `checkLabs fails with the server's reason, such as a course the token may not see`() {
+        val cs30 = mockk<Cs30ApiClient>()
+        every { cs30.labsToCheck("CS30-F26-S2") } throws Cs30ApiException("This token is not the TA for CS30-F26-S2")
 
-        val doctor = Doctor(labHealthService = health, courseRepository = repository).apply {
-            courseCode = "NOPE"
-        }
-
-        assertFalse(doctor.checkLabs())
-        verify(exactly = 0) { health.checkLab(any(), any()) }
+        assertFalse(Doctor().apply { this.cs30 = cs30; courseCode = "CS30-F26-S2" }.checkLabs())
     }
 
     @Test
-    fun `checkLabs says so rather than claiming success without the application context`() {
+    fun `checkLabs says so rather than claiming success without the server`() {
         assertFalse(Doctor().checkLabs())
     }
 

@@ -13,8 +13,11 @@ java -jar cs30-1.0-SNAPSHOT.jar <command> [options]
 ```
 
 - Every command has `--help` and `-h`.
-- Any command that touches the database also accepts `--db-url`, `--db-user`, `--db-pass`. Leave them off when you run on the server; add them otherwise. See [getting started]({% link external/getting-started.md %}).
-- The Canvas commands (`course2canvas`, `submissions2canvas`) never touch the database: they read the course through the server over HTTPS, so they take `--server <url>` and `--token <cli token>` instead - or `CS30_BACKEND_URL` / `CS30_ADMIN_TOKEN` in the environment, or `cs30.backend.url` / `cs30.cli.token` in `cs30.properties` (`cs30 doctor` asks for both). See [Canvas](#canvas).
+- Every command except `serve` works through the server over HTTPS - none opens the database or a git repo itself - so it runs from any machine that can reach the server, the server's own included. Give it `--server <url>` and `--token <cli token>`, or `CS30_BACKEND_URL` / `CS30_ADMIN_TOKEN` in the environment, or `cs30.backend.url` / `cs30.cli.token` in `cs30.properties` (`cs30 doctor` asks for both). On the server itself, use its public https address, so the certificate matches.
+- `--db-url`, `--db-user` and `--db-pass` are gone: a command given one stops with "Unknown options".
+- The server decides what a token may do. The admin token can do anything. A TA token can work on the courses that TA is assigned to - read them, add and change labs, add and remove problems - and is refused for any other course, including one that does not exist. Adding or removing courses, students and TAs takes the admin token.
+- A change that is already in place is not an error: adding a student who is already enrolled, or removing a TA who is not assigned, says so and exits 0. So a command that timed out can simply be run again.
+- `addcourse`, `addproblem`, `addproblems` and each lab of `doctor --labs` wait up to 10 minutes for the server, every other command 60 seconds. Set `cs30.cli.long-request-timeout-seconds` in `cs30.properties` to wait longer. A command that times out says so; the server may still finish the work, and running it again is safe.
 - Each command below notes what it changes: **database**, **problem pool** (git), or **read-only**.
 
 Dates are `yyyy-MM-dd`. Date-times are `yyyy-MM-ddTHH:mm:ss`.
@@ -23,8 +26,8 @@ Dates are `yyyy-MM-dd`. Date-times are `yyyy-MM-ddTHH:mm:ss`.
 
 ## Courses
 
-### `addcourse` — load a course from YAML (database + repos)
-Creates or updates every section, lab, problem, and enrollment in the file. Re-running updates existing sections instead of duplicating them. If the repo paths are set, it also initializes the git repos.
+### `addcourse` — load a course from YAML (through the server; admin)
+Sends the file to the server, which creates or updates every section, lab, problem, and enrollment in it. Re-running updates existing sections instead of duplicating them. If the repo paths are set, the server also initializes the git repos (on the server). A file the server cannot read, or one that does not check out (a missing code, a section number used twice), changes nothing.
 
 | Option | Required | Meaning |
 |---|---|---|
@@ -36,8 +39,8 @@ java -jar cs30-1.0-SNAPSHOT.jar addcourse --course-file=./course.yaml
 
 The YAML format is described in [setting up a course]({% link external/usage.md %}#step-3--write-the-course-file).
 
-### `addlab` — add or update one lab (database)
-Adds a lab to a course that already exists. Matched by lab number, so re-running updates it. Uses a small lab YAML file (`templates/labTemplate.yml` is a template).
+### `addlab` — add or update one lab (database; admin or the course's TA)
+Adds a lab to a course that already exists. Matched by lab number, so re-running updates it. Uses a small lab YAML file (`templates/labTemplate.yml` is a template), which is sent to the server as it is; the course it names must be one the token may change.
 
 | Option | Required | Meaning |
 |---|---|---|
@@ -47,7 +50,7 @@ Adds a lab to a course that already exists. Matched by lab number, so re-running
 java -jar cs30-1.0-SNAPSHOT.jar addlab --lab-file=./lab.yml
 ```
 
-### `changeenddate` — change a course's end date (database)
+### `changeenddate` — change a course's end date (through the server; admin)
 
 | Option | Required | Meaning |
 |---|---|---|
@@ -59,7 +62,7 @@ java -jar cs30-1.0-SNAPSHOT.jar changeenddate \
   --course-code=CS30-SU26-S1 --end-date=2026-08-15
 ```
 
-### `removecourse` — delete a course (database)
+### `removecourse` — delete a course (through the server; admin)
 Removes the section from the database. (It only removes a course that is past its end date.)
 
 | Option | Required | Meaning |
@@ -71,7 +74,7 @@ java -jar cs30-1.0-SNAPSHOT.jar removecourse \
   --course-code=CS30-F24-S1
 ```
 
-### `findcourse` — show a course and its students (read-only)
+### `findcourse` — show a course and its students (read-only, through the server)
 
 | Option | Required | Meaning |
 |---|---|---|
@@ -86,7 +89,7 @@ java -jar cs30-1.0-SNAPSHOT.jar findcourse \
 
 ## Students
 
-### `addstudent` / `removestudent` — enroll or unenroll one student (database)
+### `addstudent` / `removestudent` — enroll or unenroll one student (through the server; admin)
 
 | Option | Required | Meaning |
 |---|---|---|
@@ -101,7 +104,8 @@ java -jar cs30-1.0-SNAPSHOT.jar removestudent \
   --course-code=CS30-SU26-S1 --email=jane@sjsu.edu
 ```
 
-### `findstudent` — list a student's courses (read-only)
+### `findstudent` — list a student's courses (read-only, through the server)
+With a TA token, only the TA's own courses are listed.
 
 | Option | Required | Meaning |
 |---|---|---|
@@ -111,11 +115,24 @@ java -jar cs30-1.0-SNAPSHOT.jar removestudent \
 java -jar cs30-1.0-SNAPSHOT.jar findstudent --email=jane@sjsu.edu
 ```
 
+### `exportcourse` — save a course's current state as course.yml (read-only, through the server)
+Writes the course.yml covering the course: every section stored in the same student repo, exactly as the server keeps it in that repo. Edit and re-import this file rather than an old copy.
+
+| Option | Required | Meaning |
+|---|---|---|
+| `--course-code <code>` | yes | the course's unique code, e.g. `CS30-SU26-S1` |
+| `--output <path>` | no | file to write; prints to the screen when left off |
+
+```bash
+java -jar cs30-1.0-SNAPSHOT.jar exportcourse \
+  --course-code=CS30-SU26-S1 --output=course.yml
+```
+
 ---
 
 ## TAs
 
-### `addta` / `removeta` — add or remove one of a section's TAs (database)
+### `addta` / `removeta` — add or remove one of a section's TAs (through the server; admin)
 
 A section may have several TAs. `addta` adds one and leaves any others in place, so run it once per
 TA; `removeta` takes the email of the one to remove. `setta` still works as an alias for `addta`,
@@ -145,15 +162,15 @@ java -jar cs30-1.0-SNAPSHOT.jar removeta \
 
 ## Problems in the pool
 
-`addproblems` writes directly to the problem pool git repo and needs Docker on the machine running the
-command. `addproblem` uploads a ZIP to the server over HTTP — Docker runs on the server, not on your
-machine.
+Both upload to the server, which renders each statement with Docker and commits the problems to the
+course's problem pool - Docker runs on the server, not on your machine. An upload lands whole or not at
+all: if anything fails, the pool is left as it was. Re-uploading identical problems changes nothing.
+Uploads can be up to 500MB (`spring.servlet.multipart.max-file-size` on the server).
 
 ### `addproblem` — add one problem via upload
 
 Uploads a problem ZIP to the server. The server extracts it, renders the statement to HTML with Docker,
-and commits it to the course's problem pool repo. Uses the `cs30.cli.token` already set in your
-`cs30.properties` (shown in the TA dashboard under **CLI Token**).
+and commits it to the course's problem pool repo. The ZIP must hold exactly one top-level folder, the problem.
 
 | Option | Required | Meaning |
 |---|---|---|
@@ -167,35 +184,36 @@ java -jar cs30-1.0-SNAPSHOT.jar addproblem \
 ```
 
 ### `addproblems` — add every problem in a folder (problem pool)
-Each immediate subfolder of `--problems-dir` is treated as one problem.
+Each immediate subfolder of `--problems-dir` is treated as one problem; they are zipped, uploaded, and added as one commit.
 
 | Option | Required | Meaning |
 |---|---|---|
 | `--problems-dir <path>` | yes | Folder containing problem folders |
-| `--git-repo <path>` | yes | The problem pool repo |
+| `--course-code <code>` | yes | the course's unique code, e.g. `CS30-SU26-S1`; its problem pool is the one changed |
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar addproblems \
-  --problems-dir=./problems --git-repo=/path/to/problems
+  --problems-dir=./problems --course-code=CS30-SU26-S1
 ```
 
 ### `removeproblem` — delete a problem from the pool (problem pool)
+Removes the problem from the pool the course uses - and so from every course sharing that pool. Labs that list it keep listing it; `validatecourse` will report it missing. This used to take the pool's path (`--git-repo`); it now takes a course, and the server finds the pool.
 
 | Option | Required | Meaning |
 |---|---|---|
-| `--git-repo <path>` | yes | The problem pool repo |
+| `--course-code <code>` | yes | the course's unique code, e.g. `CS30-SU26-S1` |
 | `--problem-name <name>` | yes | Folder/name to remove |
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar removeproblem \
-  --git-repo=/path/to/problems --problem-name=babyshark
+  --course-code=CS30-SU26-S1 --problem-name=babyshark
 ```
 
 ---
 
 ## Problems in a lab
 
-These change the **database** (the course's copy of the problem), not the pool.
+These change the **database** (the course's copy of the problem), not the pool. The admin or the course's TA can run them.
 
 ### `updateproblemlanguage` — change a problem's language in one lab (database)
 
@@ -204,7 +222,7 @@ These change the **database** (the course's copy of the problem), not the pool.
 | `--course-code <code>` | yes | the course's unique code, e.g. `CS30-SU26-S1` |
 | `--lab <int>` | yes | lab number |
 | `--problem-name <name>` | yes | |
-| `--language <str>` | yes | e.g. `python`, `java`, `cpp` |
+| `--language <str>` | yes | one of `java`, `python`, `c`, `cpp` (or `c++`), `javascript` (or `js`), in any case; anything else is refused |
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar updateproblemlanguage \
@@ -229,7 +247,7 @@ java -jar cs30-1.0-SNAPSHOT.jar cancellab \
 
 ## Checks
 
-### `validatecourse` — confirm every referenced problem exists (read-only)
+### `validatecourse` — confirm every referenced problem exists (read-only, through the server)
 Checks each problem the course references against the problem pool and lists any that are missing. Exits with an error if something is missing. Run it before a lab opens.
 
 | Option | Required | Meaning |
@@ -257,7 +275,7 @@ export CS30_ADMIN_TOKEN='...'                     # or --token, or cs30.cli.toke
 ```
 
 The admin token works for every course. A TA's own token works for the section that TA is assigned to
-and is refused for any other. `--db-url` and friends are not needed and are ignored.
+and is refused for any other.
 
 Both default to a **dry run**: they print what they would do and make no changes. Add `--no-dryrun` to
 apply. Because one command reads a cs30 course and writes a Canvas course, the cs30 options are

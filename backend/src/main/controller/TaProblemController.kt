@@ -1,7 +1,8 @@
 package com.cs30.server.controller
 
 import com.cs30.server.repository.CourseRepository
-import com.cs30.server.service.CliTokenService
+import com.cs30.server.service.CliTokenAccess
+import com.cs30.server.service.CliTokenAuthorizer
 import com.cs30.server.service.GitService
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
@@ -11,10 +12,15 @@ import org.springframework.web.multipart.MultipartFile
 import java.io.File
 import java.util.zip.ZipInputStream
 
+/**
+ * Problem uploads into a course's problem pool, for the CLI's addproblem and addproblems. Gated by
+ * the CLI token: the admin may upload to any course, a TA only to a course they are assigned to
+ * (see [CliTokenAuthorizer.authorizeCourse]).
+ */
 @RestController
 @RequestMapping("/api/ta")
 class TaProblemController(
-    private val cliTokenService: CliTokenService,
+    private val authorizer: CliTokenAuthorizer,
     private val courseRepository: CourseRepository,
     private val gitService: GitService,
 ) {
@@ -25,10 +31,11 @@ class TaProblemController(
         @RequestPart("file") file: MultipartFile,
         @RequestParam("courseCode") courseCode: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
-    ): ResponseEntity<Map<String, Any>> {
-        val resolved = cliTokenService.resolveAuthorization(authHeader)
-            ?: return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .body(mapOf("error" to "Valid CLI token required"))
+    ): ResponseEntity<Any> {
+        val resolved = when (val access = authorizer.authorizeCourse(authHeader, courseCode)) {
+            is CliTokenAccess.Denied -> return access.response
+            is CliTokenAccess.Granted -> access.token
+        }
 
         val course = courseRepository.findByCode(courseCode)
             ?: return ResponseEntity.status(HttpStatus.NOT_FOUND)
@@ -81,10 +88,11 @@ class TaProblemController(
         @RequestPart("file") file: MultipartFile,
         @RequestParam("courseCode") courseCode: String,
         @RequestHeader("Authorization", required = false) authHeader: String?,
-    ): ResponseEntity<Map<String, Any>> {
-        val resolved = cliTokenService.resolveAuthorization(authHeader)
-            ?: return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .body(mapOf("error" to "Valid CLI token required"))
+    ): ResponseEntity<Any> {
+        val resolved = when (val access = authorizer.authorizeCourse(authHeader, courseCode)) {
+            is CliTokenAccess.Denied -> return access.response
+            is CliTokenAccess.Granted -> access.token
+        }
 
         val course = courseRepository.findByCode(courseCode)
             ?: return ResponseEntity.status(HttpStatus.NOT_FOUND)

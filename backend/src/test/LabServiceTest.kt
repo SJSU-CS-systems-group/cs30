@@ -2,6 +2,7 @@ import com.cs30.server.models.Course
 import com.cs30.server.models.Problem
 import com.cs30.server.models.ScheduledLab
 import com.cs30.server.repository.CourseRepository
+import com.cs30.server.service.CourseChange
 import com.cs30.server.service.CourseYamlSyncService
 import com.cs30.server.service.LabService
 import io.mockk.every
@@ -153,8 +154,21 @@ class LabServiceTest {
 
         val result = labService.updateProblemLanguage(course, 1, "problem1", "Python")
 
-        assertEquals("Updated problem 'problem1' language to 'Python' in Lab 1", result)
+        assertEquals(CourseChange.Changed("Updated problem 'problem1' language to 'Python' in Lab 1"), result)
         assertEquals("Python", lab.problems[0].language)
+    }
+
+    @Test
+    fun `updateProblemLanguage to the language it already has changes nothing`() {
+        val course = createCourse()
+        val lab = ScheduledLab(labNumber = 1)
+        lab.addProblem(Problem(name = "problem1", language = "Java"))
+        course.addLab(lab)
+
+        val result = labService.updateProblemLanguage(course, 1, "problem1", "Java")
+
+        assertTrue(result is CourseChange.Unchanged, result.toString())
+        verify(exactly = 0) { courseRepository.save(any()) }
     }
 
     @Test
@@ -163,7 +177,7 @@ class LabServiceTest {
 
         val result = labService.updateProblemLanguage(course, 99, "problem1", "Python")
 
-        assertEquals("Lab 99 not found in course", result)
+        assertEquals(CourseChange.NotFound("Lab 99 not found in ${course.code}"), result)
     }
 
     @Test
@@ -174,7 +188,7 @@ class LabServiceTest {
 
         val result = labService.updateProblemLanguage(course, 1, "nonexistent", "Python")
 
-        assertEquals("Problem 'nonexistent' not found in Lab 1", result)
+        assertEquals(CourseChange.NotFound("Problem 'nonexistent' not found in Lab 1 of ${course.code}"), result)
     }
 
     // ==================== cancelLab tests ====================
@@ -190,9 +204,10 @@ class LabServiceTest {
 
         val results = labService.cancelLab(course, 1)
 
-        assertEquals(2, results.size)
-        assertTrue(results[0].contains("Deleted 2 problem(s)"))
-        assertTrue(results[1].contains("Removed Lab 1"))
+        assertTrue(results is CourseChange.Changed, results.toString())
+        assertEquals(2, results.lines.size)
+        assertTrue(results.lines[0].contains("Deleted 2 problem(s)"))
+        assertTrue(results.lines[1].contains("Removed Lab 1"))
         assertTrue(course.labs.isEmpty())
         verify { courseRepository.save(course) }
     }
@@ -203,8 +218,7 @@ class LabServiceTest {
 
         val results = labService.cancelLab(course, 99)
 
-        assertEquals(1, results.size)
-        assertTrue(results[0].startsWith("ERROR:"))
+        assertEquals(CourseChange.NotFound("Lab 99 not found in ${course.code}"), results)
     }
 
     @Test
@@ -216,8 +230,7 @@ class LabServiceTest {
 
         val results = labService.cancelLab(course, 1)
 
-        assertEquals(1, results.size)
-        assertTrue(results[0].contains("Removed Lab 1"))
+        assertEquals(CourseChange.Changed("Removed Lab 1 from schedule"), results)
         assertTrue(course.labs.isEmpty())
     }
 

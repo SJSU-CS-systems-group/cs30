@@ -14,10 +14,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.net.InetSocketAddress
+import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.concurrent.Executors
 
 /**
- * The CLI's side of the contract with CanvasSyncController, against a stand-in server: what goes
+ * The CLI's side of the contract with CanvasSyncController and CourseAdminController, against a stand-in server: what goes
  * on the wire, how the JSON comes back, and how each failure reads to the person running the
  * command - those messages are all they get, since the server's log is not in front of them.
  */
@@ -30,14 +33,27 @@ class Cs30ApiClientTest {
     private var receivedAuthorization: String? = null
     private var receivedTarget: String? = null
     private var receivedMethod: String? = null
+    private var receivedRequestId: String? = null
+    private var receivedAccept: String? = null
+    private var receivedContentType: String? = null
+    private var receivedBody: String? = null
+    /** How long the stand-in server waits before it answers. */
+    private var delayMillis = 0L
 
     @BeforeEach
     fun start() {
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        // More than one thread, so a request the client gave up on does not hold up the next.
+        server.executor = Executors.newCachedThreadPool()
         server.createContext("/") { exchange ->
             receivedAuthorization = exchange.requestHeaders.getFirst("Authorization")
             receivedTarget = exchange.requestURI.toString()
             receivedMethod = exchange.requestMethod
+            receivedRequestId = exchange.requestHeaders.getFirst("X-Request-Id")
+            receivedAccept = exchange.requestHeaders.getFirst("Accept")
+            receivedContentType = exchange.requestHeaders.getFirst("Content-Type")
+            receivedBody = exchange.requestBody.readBytes().decodeToString()
+            if (delayMillis > 0) Thread.sleep(delayMillis)
             val bytes = body.toByteArray()
             exchange.responseHeaders.add("Content-Type", contentType)
             exchange.sendResponseHeaders(status, bytes.size.toLong())
@@ -53,7 +69,8 @@ class Cs30ApiClientTest {
 
     private fun baseUrl() = "http://127.0.0.1:${server.address.port}/"
 
-    private fun client(token: String = "secret") = Cs30ApiClient(baseUrl(), token)
+    private fun client(token: String = "secret", longRequestTimeout: Duration = Duration.ofSeconds(600)) =
+        Cs30ApiClient(baseUrl(), token, longRequestTimeout)
 
     private val planJson = """
         {"courseCode":"CS30","section":1,"labNumber":1,
@@ -213,7 +230,7 @@ class Cs30ApiClientTest {
         val message = failure { client().bestSubmissions("CS30", 1, "babyshark") }
 
         assertEquals(
-            "read submissions for babyshark in lab 1 of CS30 failed: HTTP 502: <html>Bad Gateway</html>",
+            "read submissions for babyshark in lab 1 of CS30 failed: HTTP 502: Bad Gateway",
             message,
         )
     }
@@ -241,5 +258,214 @@ class Cs30ApiClientTest {
             failure { client(token = " ").labPlan("CS30", 1) },
         )
         assertNull(receivedTarget, "nothing should have reached the server")
+    }
+
+    // ---------------------------------------------------------------- admin operations
+
+    @Test
+    fun `findCourse puts the code in the path and parses the result`() {
+        body = """{"messages":["Course: CS 30-S1 (Section 1)"],"errors":[],"changed":false,"error":null,"addedLater":1}"""
+
+        val result = client().findCourse("CS 30-S1")
+
+        assertEquals("/api/admin/courses/CS%2030-S1", receivedTarget)
+        assertEquals("GET", receivedMethod)
+        assertEquals(listOf("Course: CS 30-S1 (Section 1)"), result.messages)
+        assertTrue(result.errors.isEmpty())
+    }
+
+    @Test
+    fun `a 404 or 409 result is returned to report, not thrown`() {
+        status = 404
+        body = """{"messages":[],"errors":["Course not found: NOPE"],"changed":false,"error":"Course not found: NOPE"}"""
+        assertEquals(listOf("Course not found: NOPE"), client().findCourse("NOPE").errors)
+
+        status = 409
+        body = """{"messages":[],"errors":["no problem repo"],"changed":false,"error":"no problem repo"}"""
+        assertEquals(listOf("no problem repo"), client().validateCourse("CS30-F26-S1").errors)
+        assertEquals("/api/admin/courses/CS30-F26-S1/validation", receivedTarget)
+    }
+
+    @Test
+    fun `a refused token is still an exception for admin operations`() {
+        status = 403
+        body = """{"error":"This token is not the TA for CS30-F26-S2"}"""
+
+        assertEquals("This token is not the TA for CS30-F26-S2", failure { client().findCourse("CS30-F26-S2") })
+    }
+
+    @Test
+    fun `findStudent sends the email as a query parameter`() {
+        body = """{"messages":["Student: a+b@sjsu.edu"],"errors":[],"changed":false}"""
+
+        client().findStudent("a+b@sjsu.edu")
+
+        assertEquals("/api/admin/students?email=a%2Bb%40sjsu.edu", receivedTarget)
+    }
+
+    @Test
+    fun `exportCourse asks for YAML and returns the text as it is`() {
+        contentType = "text/yaml"
+        body = "sections:\n- code: \"CS30-F26-S1\"\n"
+
+        assertEquals(body, client().exportCourse("CS30-F26-S1"))
+        assertEquals("/api/admin/courses/CS30-F26-S1/export", receivedTarget)
+        assertEquals("text/yaml, application/json", receivedAccept)
+    }
+
+    @Test
+    fun `every request of one client carries the same request id`() {
+        body = """{"messages":[],"errors":[],"changed":false}"""
+        val client = client()
+
+        client.findCourse("A")
+        val first = receivedRequestId
+        client.findStudent("a@sjsu.edu")
+
+        assertEquals(client.requestId, first)
+        assertEquals(client.requestId, receivedRequestId)
+        assertTrue(client.requestId != client().requestId, "each run gets its own id")
+    }
+
+    // ==================== course and roster changes ====================
+
+    @Test
+    fun `applyCourseFile sends the file as the body of a PUT and parses the result`() {
+        body = """{"messages":["Added course: CS30-F26-S1 (Section 1)"],"errors":[],"changed":true}"""
+        val yaml = "startDate: 2026-09-01\nsections:\n  - code: CS30-F26-S1\n"
+
+        val result = client().applyCourseFile(yaml)
+
+        assertEquals("PUT", receivedMethod)
+        assertEquals("/api/admin/courses", receivedTarget)
+        assertEquals("application/yaml", receivedContentType)
+        assertEquals(yaml, receivedBody)
+        assertEquals(listOf("Added course: CS30-F26-S1 (Section 1)"), result.messages)
+        assertTrue(result.changed)
+    }
+
+    @Test
+    fun `a course file the server cannot parse comes back as a result, not an exception`() {
+        status = 400
+        body = """{"messages":[],"errors":["Error parsing the course file: bad"],"changed":false,"error":"Error parsing the course file: bad"}"""
+
+        val result = client().applyCourseFile("not: [yaml")
+
+        assertEquals(listOf("Error parsing the course file: bad"), result.errors)
+    }
+
+    @Test
+    fun `each roster change goes to its own method and path, with the email as a query`() {
+        body = """{"messages":["ok"],"errors":[],"changed":true}"""
+        val c = client()
+
+        c.addStudent("CS30 F26", "a+b@sjsu.edu")
+        assertEquals("POST" to "/api/admin/courses/CS30%20F26/students?email=a%2Bb%40sjsu.edu", receivedMethod to receivedTarget)
+        c.removeStudent("CS30-F26-S1", "amy@sjsu.edu")
+        assertEquals("DELETE" to "/api/admin/courses/CS30-F26-S1/students?email=amy%40sjsu.edu", receivedMethod to receivedTarget)
+        c.addTa("CS30-F26-S1", "ta@sjsu.edu")
+        assertEquals("POST" to "/api/admin/courses/CS30-F26-S1/tas?email=ta%40sjsu.edu", receivedMethod to receivedTarget)
+        c.removeTa("CS30-F26-S1", "ta@sjsu.edu")
+        assertEquals("DELETE" to "/api/admin/courses/CS30-F26-S1/tas?email=ta%40sjsu.edu", receivedMethod to receivedTarget)
+        c.changeEndDate("CS30-F26-S1", LocalDate.of(2026, 12, 20))
+        assertEquals("PATCH" to "/api/admin/courses/CS30-F26-S1/end-date?endDate=2026-12-20", receivedMethod to receivedTarget)
+        c.removeCourse("CS30-F26-S1")
+        assertEquals("DELETE" to "/api/admin/courses/CS30-F26-S1", receivedMethod to receivedTarget)
+    }
+
+    @Test
+    fun `a change refused for the token's role reads as the server's reason`() {
+        status = 403
+        body = """{"error":"Only the admin token can do this"}"""
+
+        val e = assertThrows(Cs30ApiException::class.java) { client().addStudent("CS30-F26-S1", "amy@sjsu.edu") }
+
+        assertTrue(e.message!!.contains("Only the admin token can do this"), e.message)
+    }
+
+    @Test
+    fun `a request that outlives its timeout says it is safe to re-run, with the request id to look up`() {
+        delayMillis = 3_000
+        val c = client(longRequestTimeout = Duration.ofSeconds(1))
+
+        val e = assertThrows(Cs30ApiException::class.java) { c.applyCourseFile("sections: []") }
+
+        assertTrue(e.message!!.contains("timed out after 1s"), e.message)
+        assertTrue(e.message!!.contains("safe to re-run"), e.message)
+        assertTrue(e.message!!.contains(c.requestId), e.message)
+    }
+
+    // ==================== labs, problems, uploads ====================
+
+    @Test
+    fun `uploadProblem sends the zip and the course as one multipart form, and reads back the problem's name`() {
+        body = """{"success":true,"problemName":"hello"}"""
+
+        val name = client().uploadProblem("CS30-F26-S1", byteArrayOf(80, 75, 3, 4), "hello.zip")
+
+        assertEquals("hello", name)
+        assertEquals("POST" to "/api/ta/problems/upload", receivedMethod to receivedTarget)
+        assertTrue(receivedContentType!!.startsWith("multipart/form-data; boundary="), receivedContentType)
+        assertTrue(receivedBody!!.contains("name=\"courseCode\"\r\n\r\nCS30-F26-S1\r\n"), receivedBody)
+        assertTrue(receivedBody!!.contains("name=\"file\"; filename=\"hello.zip\""), receivedBody)
+        assertTrue(receivedBody!!.contains("PK"), "the zip's bytes are in the form")
+    }
+
+    @Test
+    fun `uploadProblems returns the names the server added, and a refused upload reads as its reason`() {
+        body = """{"success":true,"problemsAdded":2,"problemNames":["alpha","beta"]}"""
+        assertEquals(listOf("alpha", "beta"), client().uploadProblems("CS30-F26-S1", byteArrayOf(1)))
+        assertEquals("/api/ta/problems/upload-batch", receivedTarget)
+
+        status = 403
+        body = """{"error":"This token is not the TA for CS30-F26-S1"}"""
+        val e = assertThrows(Cs30ApiException::class.java) { client().uploadProblems("CS30-F26-S1", byteArrayOf(1)) }
+        assertEquals("This token is not the TA for CS30-F26-S1", e.message)
+    }
+
+    @Test
+    fun `lab changes go to the lab's path`() {
+        body = """{"messages":["ok"],"errors":[],"changed":true}"""
+        val c = client()
+
+        c.addLab("code: CS30-F26-S1\n")
+        assertEquals("PUT" to "/api/admin/labs", receivedMethod to receivedTarget)
+        assertEquals("code: CS30-F26-S1\n", receivedBody)
+        c.cancelLab("CS30-F26-S1", 2)
+        assertEquals("DELETE" to "/api/admin/courses/CS30-F26-S1/labs/2", receivedMethod to receivedTarget)
+        c.updateProblemLanguage("CS30-F26-S1", 1, "two words", "c++")
+        assertEquals(
+            "PATCH" to "/api/admin/courses/CS30-F26-S1/labs/1/problems/two%20words/language?language=c%2B%2B",
+            receivedMethod to receivedTarget,
+        )
+        c.removeProblem("CS30-F26-S1", "hello")
+        assertEquals("DELETE" to "/api/admin/courses/CS30-F26-S1/problems/hello", receivedMethod to receivedTarget)
+    }
+
+    @Test
+    fun `the labs to check and each lab's health parse from the server's JSON`() {
+        body = """[{"code":"CS30-F26-S1","section":1,"labNumber":2,"startDateTime":"2026-10-01T17:00:00"}]"""
+        val labs = client().labsToCheck(null)
+        assertEquals("/api/admin/labs", receivedTarget)
+        assertEquals(LocalDateTime.of(2026, 10, 1, 17, 0), labs.single().startDateTime)
+
+        client().labsToCheck("CS30-F26-S1")
+        assertEquals("/api/admin/labs?code=CS30-F26-S1", receivedTarget)
+
+        body = """{"courseId":"x","labNumber":2,"ok":false,"judgeReachable":false,"judgeReady":false,"problems":[]}"""
+        val report = client().checkLab("CS30-F26-S1", 2)
+        assertEquals("/api/admin/courses/CS30-F26-S1/labs/2/health", receivedTarget)
+        assertEquals(false, report.judgeReachable)
+    }
+
+    @Test
+    fun `an error page instead of JSON is reported by its title, not printed raw`() {
+        status = 400
+        contentType = "text/html"
+        body = "<!doctype html><html><head><title>HTTP Status 400 – Bad Request</title><style>body {}</style></head></html>"
+
+        val e = assertThrows(Cs30ApiException::class.java) { client().removeProblem("CS30-F26-S1", "x") }
+
+        assertEquals("remove problem x failed: HTTP 400: HTTP Status 400 – Bad Request", e.message)
     }
 }

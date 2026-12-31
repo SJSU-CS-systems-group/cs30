@@ -53,14 +53,15 @@ The two secrets are `PROD_DB_PASSWORD` and `PROD_GOOGLE_CLIENT_SECRET` (GitHub �
 | `judge.sandbox.memory-mb` | `2560` | Per-container memory cap. Overrides the `1024` code default |
 | `judge.limits.max-custom-cases` | `3` | Custom stdins one `/run` accepts. Overrides the `10` code default |
 | `server.servlet.session.timeout` | `1h` | Servlet HTTP session (OAuth round-trip only) |
-| `spring.servlet.multipart.max-file-size` | `500MB` | Max size for a single uploaded file (e.g. problem ZIPs) |
-| `spring.servlet.multipart.max-request-size` | `500MB` | Max total multipart request size |
+| `spring.servlet.multipart.max-file-size` | `500MB` | Max size for a single uploaded file (problem ZIPs from `addproblem(s)`). The default is set by `cs30 serve` (`Serve.SERVER_DEFAULTS`); Spring's own is 1MB |
+| `spring.servlet.multipart.max-request-size` | `500MB` | Max total multipart request size; Spring's own default is 10MB |
 | `cs30.backend.url` | `https://sjsu.cs30.app` | Base URL the frontend calls, and the server the CLI's remote commands (`addproblem`, `course2canvas`, `submissions2canvas`) call; on a machine that only runs commands, set it in `cs30.properties` |
 | `cs30.cli.token` | (empty) | The CLI token, for a machine running commands against the server; usually given as `CS30_ADMIN_TOKEN` or `--token` rather than written down |
+| `cs30.cli.long-request-timeout-seconds` | `600` | How long the CLI waits for the server on the slow operations (`addcourse`, `addproblem(s)`, each lab of `doctor --labs`); every other request waits 60 seconds. Also `CS30_CLI_LONG_REQUEST_TIMEOUT_SECONDS` |
 | `cs30.allowed-ips` | (empty) | CIDR allowlist; empty = allow all |
-| `cs30.allowed-ips.exempt-paths` | `/api/ta/,/api/admin/` | API paths the IP allowlist skips. Non-`/api/` paths (static assets, SPA routes, OAuth) are never IP-checked — they carry no student data. Entries ending in `/` are prefix-matched; others require exact or whole-segment match. |
+| `cs30.allowed-ips.exempt-paths` | `/api/ta/,/api/admin/` | API paths the IP allowlist skips. Keep `/api/admin/` and `/api/ta/` in any value you set: every CLI command calls them, from wherever it runs. Non-`/api/` paths (static assets, SPA routes, OAuth) are never IP-checked — they carry no student data. Entries ending in `/` are prefix-matched; others require exact or whole-segment match. |
 | `cs30.kiosk-secret` | (empty) | Lab kiosk shared secret; empty = gate off. Set via `CS30_KIOSK_SECRET` |
-| `cs30.kiosk.exempt-paths` | `/health,/login,/callback,/favicon.ico,/ta,/api/ta/,/admin,/api/admin/` | Paths the kiosk gate skips. Unlike the IP allowlist, the gate covers **every** path, `/api/` or not — the launcher handshake lands on `/`, so scoping it to `/api/` would leave the cookie unset. Matching rules as above. |
+| `cs30.kiosk.exempt-paths` | `/health,/login,/callback,/favicon.ico,/ta,/api/ta/,/admin,/api/admin/` | Paths the kiosk gate skips (keep `/api/admin/` and `/api/ta/`, which the CLI calls). Unlike the IP allowlist, the gate covers **every** path, `/api/` or not — the launcher handshake lands on `/`, so scoping it to `/api/` would leave the cookie unset. Matching rules as above. |
 | `cs30.kiosk.cookie-name` | `cs30_kiosk` | Attestation cookie the handshake sets |
 | `cs30.kiosk.header-name` | `X-CS30-Kiosk` | Header the desktop app sends; also read by the desktop build |
 | `cs30.kiosk.param-name` | `kiosk` | One-shot handshake query param the launcher uses |

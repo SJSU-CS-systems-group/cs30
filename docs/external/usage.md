@@ -134,13 +134,13 @@ java -jar cs30-1.0-SNAPSHOT.jar addproblem \
 The ZIP must contain exactly one top-level directory (the problem name). Docker runs on the server — you
 do not need Docker installed locally.
 
-**A whole folder of problems at once** (each subfolder is one problem — runs on the server, needs Docker
-and direct repo access):
+**A whole folder of problems at once** (each subfolder is one problem; uploaded and added as one, or not
+at all):
 
 ```bash
 java -jar cs30-1.0-SNAPSHOT.jar addproblems \
   --problems-dir=./problems \
-  --git-repo=/path/to/problems
+  --course-code=CS200-F26-S1
 ```
 
 ## Step 3 — Write the course file
@@ -176,7 +176,7 @@ What the fields mean:
 
 - `startDate`, `endDate` — `yyyy-MM-dd`.
 - `studentGitRepo`, `problemGitRepo` — filesystem paths to the two git repos. Optional, but you'll almost always set them. If set, the tool initializes the repos and drops a copy of the course file into the student repo.
-- `language` — the default problem language. A problem with no `language` of its own uses this.
+- `language` — the default problem language. A problem with no `language` of its own uses this. A language is one of `java`, `python`, `c`, `cpp` (or `c++`), `javascript` (or `js`), in any case; a file naming any other, or a problem left with no language at all, is refused and nothing changes.
 - `sections[]` — each is its own course. It has:
   - a `code`, which is unique across the server (e.g. `CS30-SU26-S1`) and is what you pass to `--course-code` in the other commands;
   - a `number`, which names the `section_N` folder its students' work is stored in, so it must be unique among the sections sharing the student repo and cannot change once loaded;
@@ -199,6 +199,8 @@ This creates every section, lab, problem, and enrollment from the file. It's saf
 Files in the old format, with `code`, `year` and `semester` at the top, are refused with a message showing the new shape: move the code into each section.
 
 ## Step 5 — Check it before the lab
+
+These checks go through the server, so they need its address and your CLI token: `--server <url>` and `--token <token>`, or `cs30.backend.url` and `cs30.cli.token` in `cs30.properties` (`cs30 doctor` sets both up). They work from any machine that can reach the server.
 
 Confirm every problem your course references actually exists in the pool:
 

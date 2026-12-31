@@ -1,6 +1,7 @@
 package com.cs30.server.service
 
 import com.cs30.server.dto.CourseInput
+import com.cs30.server.dto.LabFileInput
 import com.cs30.server.dto.LabInput
 import com.cs30.server.dto.ProblemInput
 import com.cs30.server.dto.SectionInput
@@ -48,8 +49,8 @@ open class CourseYamlService(
      * code (top-level code/year/semester) is refused with what to change, rather than with
      * Jackson's "unrecognized field".
      */
-    fun parse(file: java.io.File): CourseInput {
-        val tree = mapper.readTree(file)
+    fun parse(yaml: String): CourseInput {
+        val tree = mapper.readTree(yaml)
         val legacy = LEGACY_KEYS.filter { tree?.has(it) == true }
         require(legacy.isEmpty()) {
             "this course file uses the old format (${legacy.joinToString(", ")} at the top). Remove " +
@@ -58,6 +59,9 @@ open class CourseYamlService(
         }
         return mapper.treeToValue(tree, CourseInput::class.java)
     }
+
+    /** Reads a lab file (see [LabFileInput]). */
+    fun parseLabFile(yaml: String): LabFileInput = mapper.readValue(yaml, LabFileInput::class.java)
 
     /**
      * Every course whose students' work is stored in [studentGitRepo] - the courses its course.yml

@@ -127,44 +127,41 @@ class LabService(
         return "Removed problem '$problemName' from Lab $labNumber"
     }
 
-    /**
-     * Update a problem's language in a course's lab.
-     * Returns a message describing what was done.
-     */
+    /** Update a problem's language in a course's lab. Asking for the language it already has changes nothing. */
     @Transactional
     open fun updateProblemLanguage(
         course: Course,
         labNumber: Int,
         problemName: String,
         newLanguage: String
-    ): String {
+    ): CourseChange {
         val lab = course.labs.find { it.labNumber == labNumber }
-            ?: return "Lab $labNumber not found in course"
+            ?: return CourseChange.NotFound("Lab $labNumber not found in ${course.code}")
 
         val existingProblem = lab.problems.find { it.name == problemName }
-            ?: return "Problem '$problemName' not found in Lab $labNumber"
+            ?: return CourseChange.NotFound("Problem '$problemName' not found in Lab $labNumber of ${course.code}")
+        if (existingProblem.language == newLanguage) {
+            return CourseChange.Unchanged("Problem '$problemName' in Lab $labNumber is already '$newLanguage'")
+        }
 
         lab.removeProblem(existingProblem)
         val newProblem = Problem(name = problemName, language = newLanguage)
         lab.addProblem(newProblem)
         courseRepository.save(course)
         courseYamlSync.requestSync(course)
-        return "Updated problem '$problemName' language to '$newLanguage' in Lab $labNumber"
+        return CourseChange.Changed("Updated problem '$problemName' language to '$newLanguage' in Lab $labNumber")
     }
 
-    /**
-     * Cancel a lab and delete its problems from the database.
-     * Returns a list of messages describing what was done.
-     */
+    /** Cancel a lab and delete its problems from the database. The problem pool is not touched. */
     @Transactional
     open fun cancelLab(
         course: Course,
         labNumber: Int
-    ): List<String> {
+    ): CourseChange {
         val results = mutableListOf<String>()
 
         val labToCancel = course.labs.find { it.labNumber == labNumber }
-            ?: return listOf("ERROR: Lab $labNumber not found in course")
+            ?: return CourseChange.NotFound("Lab $labNumber not found in ${course.code}")
 
         // Delete all problems from the lab
         val problemNames = labToCancel.problems.map { it.name }
@@ -183,7 +180,7 @@ class LabService(
 
         courseRepository.save(course)
         courseYamlSync.requestSync(course)
-        return results
+        return CourseChange.Changed(results)
     }
 
 }

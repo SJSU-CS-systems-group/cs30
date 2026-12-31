@@ -235,24 +235,23 @@ way this endpoint does, and can fail the logout if that commit fails.
 
 ---
 
-## Courses — no HTTP surface
+## Courses, labs and problems — the admin API the CLI calls
 
-**There is no `/api/courses` endpoint.** `CourseController` was deleted in commit `8fb7d40` ("remove dead
-code"); course management has no HTTP API at all.
+Every CLI command but `serve` is an HTTP client of these endpoints (issue #292); none opens the database
+or a git repo itself, so the CLI runs from any machine and the server alone checks permissions and writes
+data:
 
-Course CRUD happens only through `:cli`, which calls `CourseService` and `CourseRepository` **in-process** —
-the CLI and backend ship in the same jar, so `addcourse`, `addlab`, `addstudent` and the rest reach the
-database directly rather than over HTTP. Reaching the server's port grants no course-management access.
+- courses, rosters and TAs → `/api/admin/courses/...` and `/api/admin/students` (`CourseAdminController`);
+- labs and lab health → `/api/admin/labs` and `/api/admin/courses/{code}/labs/...` (`LabAdminController`);
+- the problem pool → `DELETE /api/admin/courses/{code}/problems/{problem}` (`ProblemAdminController`), and
+  uploads to `POST /api/ta/problems/upload[-batch]` (documented under [TA flows](#ta-flows));
+- the Canvas and override commands → `/api/admin/canvas/...`.
 
-One exception: `addproblem` now uploads a problem ZIP to `POST /api/ta/problems/upload` (documented under
-[TA flows](#ta-flows)) rather than writing to the problem git repo directly. The server handles git on the
-caller's behalf.
+All of them are documented under [Admin](#admin).
 
-The Canvas commands (`course2canvas`, `submissions2canvas`) are the other exception: they read a lab's plan
-and its students' best submissions through `GET /api/admin/canvas/lab` and
-`GET /api/admin/canvas/lab/submissions` (documented under [Admin](#admin)), authenticated with the CLI token,
-so they can run off the server; `submissions2canvas` also settles a course fragment through
-`GET /api/admin/canvas/courses`. All three are read-only.
+Every CLI-token endpoint applies the same rules, in `CliTokenAuthorizer`: the `ADMIN` token may do anything;
+a `TA` token may act only on courses the TA is assigned to (`course_tas`), and a course that does not exist
+is refused the same way (`403`) so nothing about other courses is revealed; `PROFESSOR` tokens are refused.
 
 Earlier versions of this document described an unauthenticated `/api/courses` CRUD surface and warned that
 network exposure was all that protected it. That surface no longer exists, so that warning no longer
@@ -344,7 +343,10 @@ TA's course assignment.
 
 ### `POST /api/ta/problems/upload`
 `TaProblemController`. Upload a problem ZIP into the server's problem pool git repo. Content type:
-`multipart/form-data`. The TA must own the target course (same ownership check as every other TA route).
+`multipart/form-data`. Authenticated with the CLI token (`Authorization: Bearer <cli token>`): the admin
+token may upload to any course, a TA token only to a course that TA is assigned to. Up to 500MB
+(`spring.servlet.multipart.max-file-size`). All or nothing: the problems are swapped in and committed under
+the repo's lock, a failure part way restores them to the last commit, and identical problems make no commit.
 
 Form parts:
 
@@ -366,6 +368,52 @@ problem format 2025-09; they are not upgraded. It then commits the problem to th
 ---
 
 ## Admin
+
+### Course administration (`CourseAdminController`)
+For the CLI. Auth: the CLI token, with the rules in `CliTokenAuthorizer` (see [Courses](#courses--moving-from-the-cli-to-the-admin-api-292)).
+Clients send `X-Request-Id`; it is logged with each operation, so a run that timed out on the client can be
+found in the server log.
+
+Each endpoint answers with an `AdminOperationResult`, whatever the outcome:
+```json
+{ "messages": ["Course: CS30-F26-S1 (Section 1)", "..."], "errors": [], "changed": false, "error": null }
+```
+`messages` are lines to show the user, `errors` what went wrong, `error` the same errors joined, for clients
+that only read that field. `changed` says whether a change did anything: repeating one (adding a student
+who is already enrolled) is `200` with `changed: false`, so a client that timed out can safely re-send.
+Status: `200` when done (including a validation that found missing problems - the finding is in
+`errors`), `400` for a malformed request (a course file that does not parse, a bad date), `404` when the
+course or student is not found, `409` when the operation was refused (a course that has not ended, a
+course file that does not check out), `401`/`403` (body `{ "error": ... }`) when the token is.
+
+Changes to courses that share a student repo - and so one course.yml - run one at a time, so a request
+re-sent while the first is still running waits for it instead of racing it.
+
+| Endpoint | CLI command | Who |
+|---|---|---|
+| `GET /api/admin/courses/{code}` | `findcourse` | admin; that course's TA |
+| `GET /api/admin/students?email=` | `findstudent` | admin (every course); a TA (only their own courses) |
+| `GET /api/admin/courses/{code}/export` | `exportcourse` | admin; that course's TA |
+| `GET /api/admin/courses/{code}/validation` | `validatecourse` | admin; that course's TA |
+| `PUT /api/admin/courses` (body: the course.yml, `application/yaml`) | `addcourse` | admin |
+| `DELETE /api/admin/courses/{code}` | `removecourse` | admin |
+| `PATCH /api/admin/courses/{code}/end-date?endDate=yyyy-MM-dd` | `changeenddate` | admin |
+| `POST` / `DELETE /api/admin/courses/{code}/students?email=` | `addstudent` / `removestudent` | admin |
+| `POST` / `DELETE /api/admin/courses/{code}/tas?email=` | `addta` (`setta`) / `removeta` | admin |
+| `PUT /api/admin/labs` (body: the lab file, `application/yaml`; it names the course) | `addlab` | admin; that course's TA |
+| `DELETE /api/admin/courses/{code}/labs/{lab}` | `cancellab` | admin; that course's TA |
+| `PATCH /api/admin/courses/{code}/labs/{lab}/problems/{problem}/language?language=` | `updateproblemlanguage` | admin; that course's TA |
+| `DELETE /api/admin/courses/{code}/problems/{problem}` (the course's problem pool) | `removeproblem` | admin; that course's TA |
+| `GET /api/admin/labs[?code=]` → `[{ code, section, labNumber, startDateTime }]` | `doctor --labs` | all of `code`'s labs (admin; its TA), or with none every lab still to come - in every course (admin), in the TA's own (TA) |
+| `GET /api/admin/courses/{code}/labs/{lab}/health` → `LabHealthReport` | `doctor --labs` | admin; that course's TA |
+
+`doctor --labs` lists the labs first and then checks them one request at a time, printing each as it
+finishes: every problem is graded by the judge, so one lab can take minutes, and a sweep longer still.
+`removeproblem` changes the pool every course using it shares; it refuses a name that is not one folder.
+
+`/export` answers `200` with the course.yml text (`text/yaml`): every course stored in the same student repo,
+exactly as the course.yml sync writes it. Its misses and refusals are JSON, so clients should accept both
+(`Accept: text/yaml, application/json`).
 
 ### `GET /api/admin/lab-health`
 `LabHealthController`. Query params `courseId` (string) and `labNumber` (int). Requires a **TA** Bearer
