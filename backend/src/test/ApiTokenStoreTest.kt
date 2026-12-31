@@ -84,6 +84,40 @@ class ApiTokenStoreTest {
     }
 
     @Test
+    fun `isActive should return true for a session with a fresh heartbeat`() {
+        val session = LoginSession(
+            token = "test-token",
+            studentEmail = "student@sjsu.edu",
+            lastHeartbeatAt = LocalDateTime.now(ZoneOffset.UTC)
+        )
+
+        assertTrue(tokenStore.isActive(session))
+    }
+
+    @Test
+    fun `isActive should return false when the heartbeat is past the TTL even if not yet logged out`() {
+        val session = LoginSession(
+            token = "test-token",
+            studentEmail = "student@sjsu.edu",
+            lastHeartbeatAt = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5) // Expired (TTL is 2 min)
+        )
+
+        assertFalse(tokenStore.isActive(session))
+    }
+
+    @Test
+    fun `isActive should return false for a logged out session`() {
+        val session = LoginSession(
+            token = "test-token",
+            studentEmail = "student@sjsu.edu",
+            lastHeartbeatAt = LocalDateTime.now(ZoneOffset.UTC),
+            loggedOutAt = LocalDateTime.now(ZoneOffset.UTC)
+        )
+
+        assertFalse(tokenStore.isActive(session))
+    }
+
+    @Test
     fun `resolve should return email for active session`() {
         val session = LoginSession(
             token = "test-token",
